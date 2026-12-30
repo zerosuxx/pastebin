@@ -822,6 +822,22 @@ body {
     height: 2.2rem;
 }
 
+.icon-btn-primary {
+    width: 2.4rem;
+    height: 2.4rem;
+    background: var(--gradient-primary);
+    color: #fff;
+    border-color: transparent;
+    box-shadow: var(--shadow-button);
+}
+
+.icon-btn-primary:hover {
+    background: var(--gradient-primary);
+    color: #fff;
+    border-color: transparent;
+    opacity: 0.9;
+}
+
 .history-item-qr {
     display: inline-flex;
     align-items: center;
@@ -925,6 +941,51 @@ body {
     width: 100%;
 }
 
+.modal-card-wide {
+    max-width: 820px;
+    max-height: 85vh;
+    align-items: stretch;
+}
+
+.modal-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+}
+
+.view-modal-pre {
+    width: 100%;
+    max-height: 60vh;
+    overflow: auto;
+    padding: 1rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--editor-bg);
+    color: var(--editor-fg);
+    font-family: var(--font-mono);
+    font-size: 0.86rem;
+    line-height: 1.6;
+    tab-size: 2;
+    white-space: pre;
+}
+
+.view-modal-pre code {
+    font-family: inherit;
+    font-size: inherit;
+    background: transparent;
+}
+
+.modal-actions-row {
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.modal-actions-row .btn {
+    width: auto;
+    min-width: 90px;
+}
+
 .result-link:hover {
     text-decoration: underline;
 }
@@ -955,8 +1016,8 @@ body {
 }
 
 .history-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+    display: flex;
+    flex-direction: column;
     gap: 0.6rem;
 }
 
@@ -1045,6 +1106,20 @@ body {
     color: var(--accent);
     background: rgba(16, 185, 129, 0.14);
     border-color: rgba(16, 185, 129, 0.3);
+}
+
+.history-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+}
+
+.history-action-btn {
+    height: 1.75rem;
+    padding: 0 0.55rem;
+    font-size: 0.74rem;
+    border-radius: 0.45rem;
 }
 
 .history-item-remove {
@@ -1183,8 +1258,18 @@ body {
         width: 100%;
     }
 
-    .history-list {
-        grid-template-columns: 1fr;
+    .history-item {
+        flex-wrap: wrap;
+    }
+
+    .history-item-link {
+        flex: 1 1 100%;
+    }
+
+    .history-item-actions {
+        width: 100%;
+        justify-content: flex-end;
+        flex-wrap: wrap;
     }
 
     .history-header {

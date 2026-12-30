@@ -78,6 +78,13 @@ const elements = {
     qrModalUrl: document.getElementById('qr-modal-url'),
     qrModalClose: document.getElementById('qr-modal-close'),
     qrModalCopy: document.getElementById('qr-modal-copy'),
+    viewModal: document.getElementById('view-modal'),
+    viewModalTitle: document.getElementById('view-modal-title'),
+    viewModalMeta: document.getElementById('view-modal-meta'),
+    viewModalCode: document.getElementById('view-modal-code'),
+    viewModalClose: document.getElementById('view-modal-close'),
+    viewModalCopy: document.getElementById('view-modal-copy'),
+    viewModalLoad: document.getElementById('view-modal-load'),
     historyMeta: document.getElementById('history-meta'),
     historyList: document.getElementById('history-list'),
     toastContainer: document.getElementById('toast-container'),
@@ -890,6 +897,7 @@ async function copyToClipboard(text, successMsg) {
 const QR_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="17"></line><line x1="14" y1="21" x2="17" y2="21"></line><line x1="21" y1="21" x2="21" y2="21"></line></svg>`;
 
 let activeQrUrl = '';
+let activeViewPaste = null;
 
 function openQrModal(url, label = '') {
     if (!url) return;
@@ -916,6 +924,64 @@ function openQrModal(url, label = '') {
 function closeQrModal() {
     elements.qrModal.hidden = true;
     activeQrUrl = '';
+}
+
+function closeViewModal() {
+    elements.viewModal.hidden = true;
+    elements.viewModalCode.textContent = '';
+    elements.viewModalCode.className = '';
+    activeViewPaste = null;
+}
+
+async function openViewModal(id, fallbackName = '') {
+    elements.viewModalTitle.textContent = fallbackName || id;
+    elements.viewModalMeta.textContent = `/${id}`;
+    elements.viewModalMeta.hidden = false;
+    elements.viewModalCode.textContent = 'Loading...';
+    elements.viewModalCode.className = '';
+    elements.viewModalCopy.disabled = true;
+    elements.viewModalLoad.disabled = true;
+    activeViewPaste = { id, content: '' };
+    elements.viewModal.hidden = false;
+
+    try {
+        const paste = await fetchPasteById(id);
+        if (!paste) {
+            elements.viewModalCode.textContent = `Paste "${id}" was not found.`;
+            return;
+        }
+        const fullContent = paste.parts.join('');
+        activeViewPaste = { id, name: paste.name, content: fullContent, parts: paste.parts };
+        elements.viewModalTitle.textContent = paste.name || fallbackName || id;
+        elements.viewModalMeta.textContent = paste.parts.length > 1
+            ? `/${id} • ${paste.parts.length} parts`
+            : `/${id}`;
+
+        const extLang = detectLanguageFromName(paste.name || fallbackName || '');
+        if (typeof window.hljs !== 'undefined' && fullContent) {
+            try {
+                if (extLang && extLang !== 'plaintext' && window.hljs.getLanguage(extLang)) {
+                    const res = window.hljs.highlight(fullContent, { language: extLang });
+                    elements.viewModalCode.innerHTML = res.value;
+                    elements.viewModalCode.className = `hljs language-${extLang}`;
+                } else {
+                    const res = window.hljs.highlightAuto(fullContent);
+                    elements.viewModalCode.innerHTML = res.value;
+                    elements.viewModalCode.className = 'hljs';
+                }
+            } catch {
+                elements.viewModalCode.textContent = fullContent;
+            }
+        } else {
+            elements.viewModalCode.textContent = fullContent;
+        }
+
+        elements.viewModalCopy.disabled = false;
+        elements.viewModalLoad.disabled = false;
+    } catch (err) {
+        console.error('openViewModal error:', err);
+        elements.viewModalCode.textContent = `Failed to load paste: ${err.message}`;
+    }
 }
 
 function showToast(message, type = 'info') {
@@ -1262,6 +1328,28 @@ function renderHistory(historyKey) {
             sourceBadge.title = 'Saved in localStorage';
         }
 
+        const actionsWrap = document.createElement('div');
+        actionsWrap.className = 'history-item-actions';
+
+        const viewBtn = document.createElement('button');
+        viewBtn.type = 'button';
+        viewBtn.className = 'btn btn-secondary history-action-btn';
+        viewBtn.textContent = 'View';
+        viewBtn.title = `Preview /${id} in modal`;
+        viewBtn.addEventListener('click', () => {
+            openViewModal(id, name || '');
+        });
+
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'btn btn-secondary history-action-btn';
+        loadBtn.textContent = 'Load';
+        loadBtn.title = `Load /${id} into editor`;
+        loadBtn.addEventListener('click', () => {
+            setUrlForPaste(id);
+            loadPaste(id);
+        });
+
         const qrBtn = document.createElement('button');
         qrBtn.type = 'button';
         qrBtn.className = 'history-item-qr';
@@ -1279,62 +1367,77 @@ function renderHistory(historyKey) {
         removeBtn.textContent = '✕';
         removeBtn.addEventListener('click', () => removeFromHistory(id));
 
+        actionsWrap.appendChild(sourceBadge);
+        actionsWrap.appendChild(viewBtn);
+        actionsWrap.appendChild(loadBtn);
+        actionsWrap.appendChild(qrBtn);
+        actionsWrap.appendChild(removeBtn);
+
         row.appendChild(link);
-        row.appendChild(sourceBadge);
-        row.appendChild(qrBtn);
-        row.appendChild(removeBtn);
+        row.appendChild(actionsWrap);
         elements.historyList.appendChild(row);
     }
 }
 
 /* -------------------------------- Pastes -------------------------------- */
 
+async function fetchPasteById(id, onProgress) {
+    const firstRaw = await getValue(id);
+    if (!firstRaw || firstRaw === "''") {
+        return null;
+    }
+
+    const firstDecoded = await decodeText(firstRaw);
+    const firstPart = parseStoredPayload(firstDecoded);
+
+    if (!firstPart.isMultiPart) {
+        const { name, content } = parsePaste(firstPart.rest);
+        return { id, name, parts: [content], missingPartId: '' };
+    }
+
+    const { name, content: firstChunk } = parsePaste(firstPart.rest);
+    const parts = [firstChunk];
+    const seen = new Set([id]);
+    let nextId = firstPart.nextId;
+    let missingPartId = '';
+
+    while (nextId && !seen.has(nextId)) {
+        seen.add(nextId);
+        if (onProgress) onProgress(parts.length + 1);
+        const partRaw = await getValue(nextId);
+        if (!partRaw || partRaw === "''") {
+            missingPartId = nextId;
+            break;
+        }
+        const partDecoded = await decodeText(partRaw);
+        const parsed = parseStoredPayload(partDecoded);
+        parts.push(parsed.rest);
+        nextId = parsed.nextId;
+    }
+
+    return { id, name, parts, missingPartId };
+}
+
 async function loadPaste(id) {
     elements.editorModeLabel.textContent = `Loading ${id}...`;
     try {
-        const firstRaw = await getValue(id);
-        if (!firstRaw || firstRaw === "''") {
+        const paste = await fetchPasteById(id, (partNum) => {
+            elements.editorModeLabel.textContent = `Loading ${id} (part ${partNum})...`;
+        });
+        if (!paste) {
             showToast(`Paste "${id}" was not found.`, 'error');
             elements.editorModeLabel.textContent = 'New snippet';
             return;
         }
-
-        const firstDecoded = await decodeText(firstRaw);
-        const firstPart = parseStoredPayload(firstDecoded);
-
-        if (!firstPart.isMultiPart) {
-            const { name, content } = parsePaste(firstPart.rest);
-            elements.nameInput.value = name;
-            renderEditorBlocks([content]);
-            elements.editorModeLabel.textContent = `Viewing /${id}`;
-            showResultBar(id);
-            await updateSizeMeter();
-            return;
+        if (paste.missingPartId) {
+            showToast(`Missing part "${paste.missingPartId}" of paste "${id}".`, 'error');
         }
 
-        // Multi-part linked list
-        const { name, content: firstChunk } = parsePaste(firstPart.rest);
-        const parts = [firstChunk];
-        const seen = new Set([id]);
-        let nextId = firstPart.nextId;
-
-        while (nextId && !seen.has(nextId)) {
-            seen.add(nextId);
-            elements.editorModeLabel.textContent = `Loading ${id} (part ${parts.length + 1})...`;
-            const partRaw = await getValue(nextId);
-            if (!partRaw || partRaw === "''") {
-                showToast(`Missing part "${nextId}" of paste "${id}".`, 'error');
-                break;
-            }
-            const partDecoded = await decodeText(partRaw);
-            const parsed = parseStoredPayload(partDecoded);
-            parts.push(parsed.rest);
-            nextId = parsed.nextId;
-        }
-
-        elements.nameInput.value = name;
-        renderEditorBlocks(parts);
-        elements.editorModeLabel.textContent = `Viewing /${id} (${parts.length} parts)`;
+        elements.nameInput.value = paste.name;
+        renderEditorBlocks(paste.parts);
+        elements.editorModeLabel.textContent = paste.parts.length > 1
+            ? `Viewing /${id} (${paste.parts.length} parts)`
+            : `Viewing /${id}`;
         showResultBar(id);
         await updateSizeMeter();
     } catch (err) {
@@ -1489,9 +1592,29 @@ elements.qrModal.addEventListener('click', (e) => {
         closeQrModal();
     }
 });
+elements.viewModalClose.addEventListener('click', closeViewModal);
+elements.viewModalCopy.addEventListener('click', () => {
+    if (activeViewPaste && activeViewPaste.content) {
+        copyToClipboard(activeViewPaste.content, 'Code copied to clipboard.');
+    }
+});
+elements.viewModalLoad.addEventListener('click', () => {
+    if (activeViewPaste && activeViewPaste.id) {
+        const { id } = activeViewPaste;
+        closeViewModal();
+        setUrlForPaste(id);
+        loadPaste(id);
+    }
+});
+elements.viewModal.addEventListener('click', (e) => {
+    if (e.target === elements.viewModal) {
+        closeViewModal();
+    }
+});
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !elements.qrModal.hidden) {
-        closeQrModal();
+    if (e.key === 'Escape') {
+        if (!elements.qrModal.hidden) closeQrModal();
+        if (!elements.viewModal.hidden) closeViewModal();
     }
 });
 

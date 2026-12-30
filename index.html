@@ -165,7 +165,12 @@
                                         <line x1="21" y1="21" x2="21" y2="21"></line>
                                     </svg>
                                 </button>
-                                <button type="button" id="copy-url-btn" class="btn btn-secondary btn-sm">Copy Link</button>
+                                <button type="button" id="copy-url-btn" class="icon-btn icon-btn-sm" title="Copy link" aria-label="Copy link">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                                    </svg>
+                                </button>
                             </div>
                         </div>
 
@@ -202,7 +207,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.3.0</a>
+                    >v0.4.0</a>
                 </p>
             </div>
         </footer>
@@ -217,7 +222,29 @@
             <div id="qr-code-container" class="qr-code-box"></div>
             <p id="qr-modal-url" class="qr-modal-url"></p>
             <div class="modal-actions">
-                <button type="button" id="qr-modal-copy" class="btn btn-primary btn-sm">Copy Link</button>
+                <button type="button" id="qr-modal-copy" class="icon-btn icon-btn-primary" title="Copy link" aria-label="Copy link">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="view-modal" class="modal-backdrop" hidden>
+        <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="view-modal-title">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="view-modal-title" class="modal-title">View Paste</h3>
+                    <span id="view-modal-meta" class="history-item-id" hidden></span>
+                </div>
+                <button type="button" id="view-modal-close" class="history-item-remove" aria-label="Close">✕</button>
+            </div>
+            <pre class="view-modal-pre"><code id="view-modal-code"></code></pre>
+            <div class="modal-actions modal-actions-row">
+                <button type="button" id="view-modal-copy" class="btn btn-secondary btn-sm">Copy</button>
+                <button type="button" id="view-modal-load" class="btn btn-primary btn-sm">Load</button>
             </div>
         </div>
     </div>

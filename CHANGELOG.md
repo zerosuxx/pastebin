@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- `View` button on history items to preview pastes (with syntax highlighting, `Copy`, and `Load`) in a modal without overwriting the editor.
+- Explicit `Load` button on history items.
+
+### Changed
+- History items now span full card width for better readability and responsive button layout.
+- Replaced `Copy Link` text buttons with link icon buttons in the result bar and QR modal.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
