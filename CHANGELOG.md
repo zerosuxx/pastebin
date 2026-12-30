@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-30
+
+### Added
+- Extracted shared pure logic (compression, AES-256-GCM encryption, chunking, API client, TSV history helpers) into `core.js` for reuse by both the browser (`script.js`) and Node.js.
+- Added Node.js fallback in `copy` and `paste` CLI scripts (`python3` → `node` using `core.js` → pure `sh` + `curl` + `base64`).
+
+## [0.16.0] - 2026-12-30
+
+### Added
+- Pure POSIX `sh` + `curl` + `base64` fallback in `copy` and `paste` CLI scripts when `python3` is not installed (plain Base64url `0` prefix and multi-part chunking).
+
+## [0.15.1] - 2026-12-30
+
+### Changed
+- `copy` CLI script now prompts for interactive input (`Ctrl+D` to save) when `stdin` is a TTY.
+
 ## [0.15.0] - 2026-12-30
 
 ### Added

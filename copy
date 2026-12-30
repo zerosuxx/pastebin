@@ -12,13 +12,222 @@ if ! command -v curl >/dev/null 2>&1; then
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 is required." >&2
-    exit 1
+    if command -v node >/dev/null 2>&1; then
+        TMP_DIR=$(mktemp -d)
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        if ! curl -fsSL "${BASE_URL}/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then
+            echo "Error: failed to fetch ${BASE_URL}/core.js" >&2
+            exit 1
+        fi
+        PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" node -e '
+const fs = require("fs");
+const core = require(process.env.PB_CORE_PATH);
+const BASE_URL = (process.env.PB_BASE_URL || "https://pb.zer0.hu").replace(/\/+$/, "");
+const HISTORY_KEY = (process.env.PB_HISTORY_KEY || "").trim();
+const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
+(async () => {
+    if (process.stdin.isTTY) {
+        process.stderr.write("Enter content (press Ctrl+D to save):\n");
+    }
+    const content = fs.readFileSync(0, "utf8");
+    if (!content.trim()) {
+        console.error("Error: input is empty.");
+        process.exit(1);
+    }
+    const ts = core.nowTs();
+    const single = await core.encodeText(core.serializePaste(PASTE_NAME, content, ts));
+    let rootId;
+    let partsCount = 1;
+    if (single.encoded.length <= core.MAX_VALUE_LENGTH) {
+        rootId = core.generateId();
+        await core.updateValue(rootId, single.encoded);
+    } else {
+        const chunks = await core.splitTextIntoChunks(PASTE_NAME, content, false);
+        const ids = core.generateUniqueIds(chunks.length);
+        rootId = ids[0];
+        partsCount = chunks.length;
+        for (let i = 0; i < chunks.length; i++) {
+            const nextId = i < chunks.length - 1 ? ids[i + 1] : "";
+            const { encoded } = await core.encodeText(core.serializeMultiPart(i, nextId, PASTE_NAME, chunks[i], ts));
+            await core.updateValue(ids[i], encoded);
+        }
+    }
+    if (HISTORY_KEY) {
+        try {
+            const raw = await core.getValue(HISTORY_KEY);
+            const map = (!raw || raw === "\x27\x27") ? {} : core.parseHistoryMap(await core.decodeText(raw));
+            map[rootId] = { name: PASTE_NAME || "Untitled", ts };
+            const { encoded } = await core.encodeText(core.serializeHistoryMap(map));
+            const maxLen = core.getMaxValueLengthForKey(HISTORY_KEY);
+            if (encoded.length > maxLen) {
+                console.error(`Warning: history is full (${encoded.length} / ${maxLen} chars), skipped.`);
+            } else {
+                await core.updateValue(HISTORY_KEY, encoded);
+            }
+        } catch (err) {
+            console.error(`Warning: failed to update history: ${err.message}`);
+        }
+    }
+    const out = { id: rootId, url: `${BASE_URL}/${rootId}` };
+    if (partsCount > 1) out.parts = partsCount;
+    console.log(JSON.stringify(out));
+})().catch((err) => {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+});
+'
+        exit $?
+    fi
+    if ! command -v base64 >/dev/null 2>&1; then
+        echo "Error: python3 or base64 is required." >&2
+        exit 1
+    fi
+
+    b64url_file() {
+        base64 < "$1" | tr -d '\r\n=' | tr '+/' '-_'
+    }
+
+    gen_id() {
+        LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 6
+    }
+
+    to_base36() {
+        _n="$1"
+        _chars="0123456789abcdefghijklmnopqrstuvwxyz"
+        _out=""
+        if [ "$_n" -eq 0 ]; then
+            echo "0"
+            return
+        fi
+        while [ "$_n" -gt 0 ]; do
+            _rem=$((_n % 36))
+            _n=$((_n / 36))
+            _pos=$((_rem + 1))
+            _ch=$(printf '%s' "$_chars" | cut -c "$_pos")
+            _out="${_ch}${_out}"
+        done
+        echo "$_out"
+    }
+
+    post_with_retry() {
+        _url="$1"
+        _attempt=0
+        _delay=1
+        while [ "$_attempt" -le 5 ]; do
+            if curl -fsSL -X POST -H "Content-Length: 0" "$_url" >/dev/null 2>&1; then
+                return 0
+            fi
+            if [ "$_attempt" -eq 5 ]; then
+                return 1
+            fi
+            sleep "$_delay"
+            _delay=$((_delay * 2))
+            _attempt=$((_attempt + 1))
+        done
+    }
+
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "$TMP_DIR"' EXIT
+
+    if [ -t 0 ]; then
+        echo "Enter content (press Ctrl+D to save):" >&2
+    fi
+    cat > "$TMP_DIR/input"
+
+    if [ ! -s "$TMP_DIR/input" ] || ! grep -q '[^[:space:]]' "$TMP_DIR/input"; then
+        echo "Error: input is empty." >&2
+        exit 1
+    fi
+
+    CLEAN_NAME=$(printf '%s' "$PASTE_NAME" | tr '\r\n\037' '   ')
+    TS=$(to_base36 "$(date +%s)")
+    TS_SEP=$(printf '\037')
+    PART_SEP=$(printf '\036')
+
+    printf '%s%s%s\n' "$CLEAN_NAME" "$TS_SEP" "$TS" > "$TMP_DIR/header"
+    cat "$TMP_DIR/header" "$TMP_DIR/input" > "$TMP_DIR/single"
+    SINGLE_ENC="0$(b64url_file "$TMP_DIR/single")"
+
+    if [ "${#SINGLE_ENC}" -le 220 ]; then
+        ROOT_ID=$(gen_id)
+        if ! post_with_retry "${API_BASE}/UpdateValue/${APP_KEY}/${ROOT_ID}/${SINGLE_ENC}"; then
+            echo "Error: failed to upload paste." >&2
+            exit 1
+        fi
+        if [ -n "$HISTORY_KEY" ]; then
+            echo "Warning: history sync requires python3, skipped." >&2
+        fi
+        printf '{"id":"%s","url":"%s/%s"}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID"
+        exit 0
+    fi
+
+    # Fallback multi-part chunking using plain base64url (prefix 0)
+    TOTAL_BYTES=$(wc -c < "$TMP_DIR/input" | tr -d ' ')
+    HDR_BYTES=$(wc -c < "$TMP_DIR/header" | tr -d ' ')
+    MAX_RAW_CONT=144
+    MAX_RAW_FIRST=$((144 - HDR_BYTES))
+    if [ "$MAX_RAW_FIRST" -lt 1 ]; then
+        MAX_RAW_FIRST=1
+    fi
+
+    # Count chunks and pre-generate IDs
+    PART_COUNT=1
+    REM=$((TOTAL_BYTES - MAX_RAW_FIRST))
+    while [ "$REM" -gt 0 ]; do
+        PART_COUNT=$((PART_COUNT + 1))
+        REM=$((REM - MAX_RAW_CONT))
+    done
+
+    i=0
+    while [ "$i" -lt "$PART_COUNT" ]; do
+        gen_id > "$TMP_DIR/id_$i"
+        i=$((i + 1))
+    done
+
+    ROOT_ID=$(cat "$TMP_DIR/id_0")
+    OFFSET=0
+    i=0
+    while [ "$i" -lt "$PART_COUNT" ]; do
+        CUR_ID=$(cat "$TMP_DIR/id_$i")
+        if [ "$i" -lt $((PART_COUNT - 1)) ]; then
+            NEXT_ID=$(cat "$TMP_DIR/id_$((i + 1))")
+        else
+            NEXT_ID=""
+        fi
+
+        if [ "$i" -eq 0 ]; then
+            CHUNK_SIZE="$MAX_RAW_FIRST"
+            printf '%s%s\n' "$PART_SEP" "$NEXT_ID" > "$TMP_DIR/part_$i"
+            cat "$TMP_DIR/header" >> "$TMP_DIR/part_$i"
+        else
+            CHUNK_SIZE="$MAX_RAW_CONT"
+            printf '%s%s\n' "$PART_SEP" "$NEXT_ID" > "$TMP_DIR/part_$i"
+        fi
+
+        dd if="$TMP_DIR/input" bs=1 skip="$OFFSET" count="$CHUNK_SIZE" >> "$TMP_DIR/part_$i" 2>/dev/null
+        OFFSET=$((OFFSET + CHUNK_SIZE))
+
+        PART_ENC="0$(b64url_file "$TMP_DIR/part_$i")"
+        if ! post_with_retry "${API_BASE}/UpdateValue/${APP_KEY}/${CUR_ID}/${PART_ENC}"; then
+            echo "Error: failed to upload part $((i + 1))/$PART_COUNT." >&2
+            exit 1
+        fi
+        i=$((i + 1))
+    done
+
+    if [ -n "$HISTORY_KEY" ]; then
+        echo "Warning: history sync requires python3, skipped." >&2
+    fi
+    printf '{"id":"%s","url":"%s/%s","parts":%d}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID" "$PART_COUNT"
+    exit 0
 fi
 
-APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1)
+APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 if [ -z "$APP_KEY" ]; then
-    echo "Error: failed to read APP_KEY from ${BASE_URL}/script.js" >&2
+    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+fi
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
     exit 1
 fi
 
@@ -283,9 +492,11 @@ def update_history(history_key: str, root_id: str, name: str, ts: str):
 
 
 def main():
+    if sys.stdin.isatty():
+        print("Enter content (press Ctrl+D to save):", file=sys.stderr)
     content = sys.stdin.read()
     if not content.strip():
-        print("Error: stdin is empty.", file=sys.stderr)
+        print("Error: input is empty.", file=sys.stderr)
         sys.exit(1)
 
     ts = to_base36(int(time.time()))

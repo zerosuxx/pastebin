@@ -17,7 +17,11 @@ Minimal, zero-build pastebin web app hosted at **pb.zer0.hu** and backed by [`ke
 
 ## CLI Usage
 
-Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/script.js` via `curl` and require `python3` (`cryptography` package only needed when decrypting AES-256-GCM pastes).
+Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/core.js` via `curl` and follow the fallback chain: **`python3` → `node` (loads shared `core.js`) → pure `sh` + `curl` + `base64`**.
+
+- **`python3`:** `deflate-raw` compression, multi-part chunking, history sync, and AES-256-GCM decryption (with `cryptography` package).
+- **`node` (18+):** Reuses `core.js` directly — full parity including built-in AES-256-GCM decryption with zero extra packages.
+- **`sh` + `curl` + `base64`:** Plain Base64url (`0` prefix) and multi-part chunking when neither Python nor Node is available.
 
 ### Paste (read)
 

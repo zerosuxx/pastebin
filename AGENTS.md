@@ -10,7 +10,7 @@ Guidelines for working on this repository.
 
 ## Key Constraints & Conventions
 
-- **API URL path limit (`maxUrlLength = 260`):** `keyvalue.immanuel.co` runs ASP.NET with a 260-char path limit (`/api/KeyVal/UpdateValue/emob4cwh/<key>/<value>`), so 6-char paste keys allow max **220** value chars (`getMaxValueLengthForKey` calculates the dynamic limit for history keys). Always encode payloads with `deflate-raw` + URL-safe Base64url (`encodeText` / `decodeText` in `script.js`).
+- **API URL path limit (`maxUrlLength = 260`):** `keyvalue.immanuel.co` runs ASP.NET with a 260-char path limit (`/api/KeyVal/UpdateValue/emob4cwh/<key>/<value>`), so 6-char paste keys allow max **220** value chars (`getMaxValueLengthForKey` calculates the dynamic limit for history keys). Shared encoding/encryption/chunking/API logic lives in `core.js` (used by both browser `script.js` and Node.js fallback in `copy`/`paste`). Always encode payloads with `deflate-raw` + URL-safe Base64url (`encodeText` / `decodeText`).
 - **History format:** Local history is stored in `localStorage` (`pb_local_history`). Remote history uses compressed TSV (`id\tname` per line) and stays backward-compatible with JSON objects.
 - **Clean URLs:** Routes must stay in `/<id>` form (no query parameters). `404.html` passes the ID via `sessionStorage`.
 - **UI language:** English only. Default theme is `dark`.

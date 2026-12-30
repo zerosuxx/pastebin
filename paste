@@ -17,13 +17,196 @@ if ! command -v curl >/dev/null 2>&1; then
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 is required." >&2
-    exit 1
+    if command -v node >/dev/null 2>&1; then
+        TMP_DIR=$(mktemp -d)
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        if ! curl -fsSL "${BASE_URL}/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then
+            echo "Error: failed to fetch ${BASE_URL}/core.js" >&2
+            exit 1
+        fi
+        PB_CORE_PATH="$TMP_DIR/core.js" PB_ID="$PASTE_ID" PB_PASSWORD="$PASSWORD" node -e '
+const core = require(process.env.PB_CORE_PATH);
+const PASTE_ID = (process.env.PB_ID || "").trim();
+const PASSWORD = process.env.PB_PASSWORD || "";
+(async () => {
+    const firstRaw = await core.getValue(PASTE_ID);
+    if (!firstRaw || firstRaw === "\x27\x27") {
+        console.error(`Error: paste ${PASTE_ID} not found.`);
+        process.exit(1);
+    }
+    let firstDecoded;
+    let encCtx = null;
+    if (firstRaw[0] === core.ENC_PREFIX_HEAD) {
+        if (!PASSWORD) {
+            console.error(`Error: paste ${PASTE_ID} is encrypted. Pass password as the 2nd argument.`);
+            process.exit(1);
+        }
+        const dec = await core.decryptHeadPart(firstRaw, PASSWORD);
+        firstDecoded = dec.text;
+        encCtx = { key: dec.key, ivBase: dec.ivBase };
+    } else if (firstRaw[0] === core.ENC_PREFIX_CONT) {
+        console.error("Error: this is a continuation part of an encrypted paste. Pass Part 1 ID instead.");
+        process.exit(1);
+    } else {
+        firstDecoded = await core.decodeText(firstRaw);
+    }
+    const firstPart = core.parseStoredPayload(firstDecoded);
+    const { content: firstChunk } = core.parsePaste(firstPart.rest);
+    const parts = [firstChunk];
+    if (firstPart.isMultiPart) {
+        const seen = new Set([PASTE_ID]);
+        let nextId = firstPart.nextId;
+        while (nextId && !seen.has(nextId)) {
+            seen.add(nextId);
+            const idx = parts.length;
+            const partRaw = await core.getValue(nextId);
+            if (!partRaw || partRaw === "\x27\x27") {
+                console.error(`Warning: missing part ${nextId}.`);
+                break;
+            }
+            const partDecoded = encCtx
+                ? await core.decryptContPart(partRaw, encCtx.key, encCtx.ivBase, idx)
+                : await core.decodeText(partRaw);
+            const parsed = core.parseStoredPayload(partDecoded);
+            parts.push(parsed.rest);
+            nextId = parsed.nextId;
+        }
+    }
+    process.stdout.write(parts.join(""));
+})().catch((err) => {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+});
+'
+        exit $?
+    fi
+    if ! command -v base64 >/dev/null 2>&1; then
+        echo "Error: python3 or base64 is required." >&2
+        exit 1
+    fi
+
+    b64url_decode_to_file() {
+        _in="$1"
+        _out="$2"
+        _norm=$(printf '%s' "$_in" | tr '-_' '+/')
+        _mod=$((${#_norm} % 4))
+        if [ "$_mod" -eq 2 ]; then
+            _norm="${_norm}=="
+        elif [ "$_mod" -eq 3 ]; then
+            _norm="${_norm}="
+        fi
+        if base64 -d </dev/null >/dev/null 2>&1; then
+            printf '%s' "$_norm" | base64 -d > "$_out"
+        else
+            printf '%s' "$_norm" | base64 -D > "$_out"
+        fi
+    }
+
+    get_with_retry() {
+        _url="$1"
+        _attempt=0
+        _delay=1
+        while [ "$_attempt" -le 5 ]; do
+            if _resp=$(curl -fsSL "$_url" 2>/dev/null); then
+                printf '%s' "$_resp"
+                return 0
+            fi
+            if [ "$_attempt" -eq 5 ]; then
+                return 1
+            fi
+            sleep "$_delay"
+            _delay=$((_delay * 2))
+            _attempt=$((_attempt + 1))
+        done
+    }
+
+    unwrap_str() {
+        _s="$1"
+        case "$_s" in
+            \"*\")
+                _s="${_s#\"}"
+                _s="${_s%\"}"
+                ;;
+        esac
+        printf '%s' "$_s"
+    }
+
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    PART_SEP=$(printf '\036')
+    SEEN=" $PASTE_ID "
+    CUR_ID="$PASTE_ID"
+    IS_FIRST=1
+
+    while [ -n "$CUR_ID" ]; do
+        RAW=$(get_with_retry "${API_BASE}/GetValue/${APP_KEY}/${CUR_ID}") || {
+            echo "Error: failed to fetch paste '${CUR_ID}'." >&2
+            exit 1
+        }
+        RAW=$(unwrap_str "$RAW")
+        if [ -z "$RAW" ] || [ "$RAW" = "''" ]; then
+            if [ "$IS_FIRST" -eq 1 ]; then
+                echo "Error: paste '${CUR_ID}' not found." >&2
+                exit 1
+            fi
+            echo "Warning: missing part '${CUR_ID}'." >&2
+            break
+        fi
+
+        PREFIX=$(printf '%s' "$RAW" | cut -c 1)
+        case "$PREFIX" in
+            1)
+                echo "Error: paste '${CUR_ID}' is deflate-compressed and requires python3 to decode." >&2
+                exit 1
+                ;;
+            2|3)
+                echo "Error: paste '${CUR_ID}' is encrypted and requires python3 (with cryptography) to decrypt." >&2
+                exit 1
+                ;;
+            0)
+                BODY="${RAW#0}"
+                ;;
+            *)
+                BODY="$RAW"
+                ;;
+        esac
+
+        b64url_decode_to_file "$BODY" "$TMP_DIR/part"
+        FIRST_BYTE=$(head -c 1 "$TMP_DIR/part")
+        if [ "$FIRST_BYTE" = "$PART_SEP" ]; then
+            FIRST_LINE=$(sed -n '1p' "$TMP_DIR/part")
+            NEXT_ID="${FIRST_LINE#?}"
+            sed '1d' "$TMP_DIR/part" > "$TMP_DIR/rest"
+        else
+            NEXT_ID=""
+            cp "$TMP_DIR/part" "$TMP_DIR/rest"
+        fi
+
+        if [ "$IS_FIRST" -eq 1 ]; then
+            sed '1d' "$TMP_DIR/rest"
+            IS_FIRST=0
+        else
+            cat "$TMP_DIR/rest"
+        fi
+
+        if [ -z "$NEXT_ID" ]; then
+            break
+        fi
+        case "$SEEN" in
+            *" $NEXT_ID "*) break ;;
+        esac
+        SEEN="${SEEN}${NEXT_ID} "
+        CUR_ID="$NEXT_ID"
+    done
+    exit 0
 fi
 
-APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1)
+APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 if [ -z "$APP_KEY" ]; then
-    echo "Error: failed to read APP_KEY from ${BASE_URL}/script.js" >&2
+    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+fi
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
     exit 1
 fi
 
