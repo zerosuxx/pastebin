@@ -1,5 +1,5 @@
 const APP_KEY = 'emob4cwh';
-const API_BASE = 'https://keyvalue.immanuel.co/api/KeyVal';
+const API_BASE = (typeof process !== 'undefined' && process.env && process.env.PB_API_BASE) || 'https://keyvalue.immanuel.co/api/KeyVal';
 const UPDATE_PATH_PREFIX = `/api/KeyVal/UpdateValue/${APP_KEY}/`;
 const MAX_PATH_LENGTH = 260;
 const ID_LENGTH = 6;

@@ -4,7 +4,7 @@ set -eu
 PASTE_ID="${1:-}"
 PASSWORD="${2:-}"
 BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
-API_BASE="https://keyvalue.immanuel.co/api/KeyVal"
+API_BASE="${PB_API_BASE:-https://keyvalue.immanuel.co/api/KeyVal}"
 
 if [ -z "$PASTE_ID" ]; then
     echo "Usage: paste <id> [password]" >&2
@@ -13,6 +13,15 @@ fi
 
 if ! command -v curl >/dev/null 2>&1; then
     echo "Error: curl is required." >&2
+    exit 1
+fi
+
+APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+if [ -z "$APP_KEY" ]; then
+    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+fi
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
     exit 1
 fi
 
@@ -88,7 +97,7 @@ const PASSWORD = process.env.PB_PASSWORD || "";
     b64url_decode_to_file() {
         _in="$1"
         _out="$2"
-        _norm=$(printf '%s' "$_in" | tr '-_' '+/')
+        _norm=$(printf '%s' "$_in" | tr -- '-_' '+/')
         _mod=$((${#_norm} % 4))
         if [ "$_mod" -eq 2 ]; then
             _norm="${_norm}=="
@@ -199,15 +208,6 @@ const PASSWORD = process.env.PB_PASSWORD || "";
         CUR_ID="$NEXT_ID"
     done
     exit 0
-fi
-
-APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
-if [ -z "$APP_KEY" ]; then
-    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
-fi
-if [ -z "$APP_KEY" ]; then
-    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
-    exit 1
 fi
 
 PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_ID="$PASTE_ID" PB_PASSWORD="$PASSWORD" python3 - <<'PY'

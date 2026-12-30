@@ -1,0 +1,324 @@
+const assert = require('assert');
+const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const COPY_SCRIPT = path.join(ROOT_DIR, 'copy');
+const PASTE_SCRIPT = path.join(ROOT_DIR, 'paste');
+const CORE_PATH = path.join(ROOT_DIR, 'core.js');
+const MAX_PATH_LENGTH = 260;
+
+function createMockServer() {
+    const store = new Map();
+
+    const server = http.createServer((req, res) => {
+        const reqPath = (req.url || '').split('?')[0];
+
+        if (req.method === 'GET' && reqPath === '/core.js') {
+            res.writeHead(200, { 'Content-Type': 'application/javascript' });
+            res.end(fs.readFileSync(CORE_PATH));
+            return;
+        }
+
+        if (req.method === 'GET' && reqPath === '/script.js') {
+            res.writeHead(200, { 'Content-Type': 'application/javascript' });
+            res.end(fs.readFileSync(path.join(ROOT_DIR, 'script.js')));
+            return;
+        }
+
+        if (reqPath.length > MAX_PATH_LENGTH) {
+            res.writeHead(400, { 'Content-Type': 'text/html' });
+            res.end('<title>The length of the URL for this request exceeds the configured maxUrlLength value.</title>');
+            return;
+        }
+
+        const getMatch = reqPath.match(/^\/api\/KeyVal\/GetValue\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && getMatch) {
+            const key = `${decodeURIComponent(getMatch[1])}:${decodeURIComponent(getMatch[2])}`;
+            const val = store.has(key) ? store.get(key) : '';
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(val));
+            return;
+        }
+
+        const updateMatch = reqPath.match(/^\/api\/KeyVal\/UpdateValue\/([^/]+)\/([^/]+)\/(.*)$/);
+        if (req.method === 'POST' && updateMatch) {
+            const key = `${decodeURIComponent(updateMatch[1])}:${decodeURIComponent(updateMatch[2])}`;
+            const val = updateMatch[3];
+            store.set(key, val);
+            res.writeHead(200, { 'Content-Type': 'text/plain' });
+            res.end('true');
+            return;
+        }
+
+        res.writeHead(404);
+        res.end('Not Found');
+    });
+
+    return { server, store };
+}
+
+function findBinary(name) {
+    const res = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' });
+    return res.status === 0 ? res.stdout.trim() : '';
+}
+
+function createRestrictedBin(excludeNames) {
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-test-bin-'));
+    const needed = [
+        'sh', 'curl', 'python3', 'node', 'base64', 'tr', 'sed', 'head', 'cat',
+        'cp', 'rm', 'mktemp', 'wc', 'dd', 'cut', 'date', 'grep', 'sleep', 'env',
+    ];
+    for (const name of needed) {
+        if (excludeNames.includes(name)) continue;
+        const binPath = findBinary(name);
+        if (!binPath) continue;
+        const linkPath = path.join(binDir, name);
+        if (!fs.existsSync(linkPath)) {
+            fs.symlinkSync(binPath, linkPath);
+        }
+    }
+    return binDir;
+}
+
+function runScript(scriptPath, args, { input = '', env = {} } = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn('sh', [scriptPath, ...args], {
+            env: { ...process.env, ...env },
+            stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        const timer = setTimeout(() => {
+            child.kill('SIGKILL');
+            reject(new Error(`Timed out running ${path.basename(scriptPath)} ${args.join(' ')}`));
+        }, 20000);
+
+        child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+        child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+        child.on('error', (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+        child.on('close', (status) => {
+            clearTimeout(timer);
+            resolve({ status, stdout, stderr });
+        });
+
+        if (input) {
+            child.stdin.write(input);
+        }
+        child.stdin.end();
+    });
+}
+
+function hasPythonCryptography() {
+    const res = spawnSync('python3', ['-c', 'import cryptography'], { encoding: 'utf8' });
+    return res.status === 0;
+}
+
+async function seedEncryptedPaste(core, apiBase, name, content, password) {
+    const ts = core.nowTs();
+    const salt = crypto.randomBytes(core.ENC_SALT_BYTES);
+    const ivBase = crypto.randomBytes(core.ENC_IV_BYTES);
+    const key = await core.deriveAesKey(password, salt);
+
+    const chunks = await core.splitTextIntoChunks(name, content, true);
+    const ids = core.generateUniqueIds(chunks.length);
+    for (let i = 0; i < chunks.length; i++) {
+        const payload = chunks.length === 1
+            ? core.serializePaste(name, chunks[i], ts)
+            : core.serializeMultiPart(i, i < chunks.length - 1 ? ids[i + 1] : '', name, chunks[i], ts);
+        const enc = await core.encryptPart(payload, key, salt, ivBase, i);
+        const res = await fetch(`${apiBase}/UpdateValue/${core.APP_KEY}/${ids[i]}/${enc}`, { method: 'POST' });
+        assert.strictEqual(res.status, 200, `seedEncryptedPaste part ${i + 1} failed: HTTP ${res.status}`);
+    }
+    return { id: ids[0], parts: chunks.length };
+}
+
+async function runTests() {
+    const { server, store } = createMockServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const apiBase = `${baseUrl}/api/KeyVal`;
+
+    process.env.PB_API_BASE = apiBase;
+    const core = require(CORE_PATH);
+
+    const nodeOnlyBin = createRestrictedBin(['python3']);
+    const shOnlyBin = createRestrictedBin(['python3', 'node']);
+
+    const envs = {
+        python3: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase },
+        node: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase, PATH: nodeOnlyBin },
+        sh: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase, PATH: shOnlyBin },
+    };
+
+    const shortText = 'hello world\nline 2\n';
+    const largeLines = Array.from({ length: 45 }, (_, i) => `row-${i}-${crypto.randomBytes(12).toString('hex')}`).join('\n') + '\n';
+    const shMultiText = Array.from({ length: 12 }, (_, i) => `item-${i}-${crypto.randomBytes(16).toString('hex')}`).join('\n') + '\n';
+    const pyHasCrypto = hasPythonCryptography();
+
+    const passed = [];
+    const pass = (name) => {
+        passed.push(name);
+        console.log(`PASS: ${name}`);
+    };
+
+    try {
+        // Seed encrypted pastes (single + multi-part) for decryption tests
+        const encSingle = await seedEncryptedPaste(core, apiBase, 'secret.txt', 'top secret single paste\n', 'pw123');
+        const encMulti = await seedEncryptedPaste(core, apiBase, 'secret.log', largeLines, 'pw456');
+        assert.ok(encMulti.parts > 1, 'Expected encrypted multi-part fixture');
+
+        // 1. python3 fallback
+        {
+            const c1 = await runScript(COPY_SCRIPT, ['hist-py', 'hello.txt'], { input: shortText, env: envs.python3 });
+            assert.strictEqual(c1.status, 0, `python3 copy failed: ${c1.stderr}`);
+            const j1 = JSON.parse(c1.stdout);
+            assert.strictEqual(j1.url, `${baseUrl}/${j1.id}`);
+            const p1 = await runScript(PASTE_SCRIPT, [j1.id], { env: envs.python3 });
+            assert.strictEqual(p1.status, 0, `python3 paste failed: ${p1.stderr}`);
+            assert.strictEqual(p1.stdout, shortText);
+            pass('python3: single copy/paste');
+
+            const c2 = await runScript(COPY_SCRIPT, ['hist-py', 'big.log'], { input: largeLines, env: envs.python3 });
+            assert.strictEqual(c2.status, 0, `python3 multi copy failed: ${c2.stderr}`);
+            const j2 = JSON.parse(c2.stdout);
+            assert.ok(j2.parts > 1, `expected parts > 1, got ${j2.parts}`);
+            const p2 = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.python3 });
+            assert.strictEqual(p2.status, 0, `python3 multi paste failed: ${p2.stderr}`);
+            assert.strictEqual(p2.stdout, largeLines);
+            pass(`python3: multi-part copy/paste (${j2.parts} parts)`);
+
+            const histRaw = store.get(`${core.APP_KEY}:hist-py`);
+            assert.ok(histRaw, 'python3 history key should exist in mock store');
+            const histDecoded = await core.decodeText(histRaw);
+            const histMap = core.parseHistoryMap(histDecoded);
+            assert.strictEqual(histMap[j1.id]?.name, 'hello.txt');
+            assert.strictEqual(histMap[j2.id]?.name, 'big.log');
+            assert.ok(histMap[j1.id]?.ts, 'history entry should contain timestamp');
+            pass('python3: history TSV sync');
+
+            // Cross-read by node
+            const pn = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.node });
+            assert.strictEqual(pn.status, 0, `cross-read python3->node failed: ${pn.stderr}`);
+            assert.strictEqual(pn.stdout, largeLines);
+            pass('cross: python3 -> node multi-part');
+
+            if (pyHasCrypto) {
+                const pe1 = await runScript(PASTE_SCRIPT, [encSingle.id, 'pw123'], { env: envs.python3 });
+                assert.strictEqual(pe1.status, 0, `python3 decrypt single failed: ${pe1.stderr}`);
+                assert.strictEqual(pe1.stdout, 'top secret single paste\n');
+
+                const pe2 = await runScript(PASTE_SCRIPT, [encMulti.id, 'pw456'], { env: envs.python3 });
+                assert.strictEqual(pe2.status, 0, `python3 decrypt multi failed: ${pe2.stderr}`);
+                assert.strictEqual(pe2.stdout, largeLines);
+
+                const bad = await runScript(PASTE_SCRIPT, [encSingle.id, 'wrong'], { env: envs.python3 });
+                assert.notStrictEqual(bad.status, 0, 'python3 decrypt should fail with wrong password');
+                pass('python3: encrypted single/multi + wrong password');
+            } else {
+                console.log('SKIP: python3 cryptography package not installed');
+            }
+        }
+
+        // 2. node fallback (uses shared core.js)
+        {
+            const c1 = await runScript(COPY_SCRIPT, ['hist-node', 'node.txt'], { input: shortText, env: envs.node });
+            assert.strictEqual(c1.status, 0, `node copy failed: ${c1.stderr}`);
+            const j1 = JSON.parse(c1.stdout);
+            assert.strictEqual(j1.url, `${baseUrl}/${j1.id}`);
+            const p1 = await runScript(PASTE_SCRIPT, [j1.id], { env: envs.node });
+            assert.strictEqual(p1.status, 0, `node paste failed: ${p1.stderr}`);
+            assert.strictEqual(p1.stdout, shortText);
+            pass('node: single copy/paste');
+
+            const c2 = await runScript(COPY_SCRIPT, ['hist-node', 'big-node.log'], { input: largeLines, env: envs.node });
+            assert.strictEqual(c2.status, 0, `node multi copy failed: ${c2.stderr}`);
+            const j2 = JSON.parse(c2.stdout);
+            assert.ok(j2.parts > 1, `expected parts > 1, got ${j2.parts}`);
+            const p2 = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.node });
+            assert.strictEqual(p2.status, 0, `node multi paste failed: ${p2.stderr}`);
+            assert.strictEqual(p2.stdout, largeLines);
+            pass(`node: multi-part copy/paste (${j2.parts} parts)`);
+
+            const histRaw = store.get(`${core.APP_KEY}:hist-node`);
+            assert.ok(histRaw, 'node history key should exist in mock store');
+            const histMap = core.parseHistoryMap(await core.decodeText(histRaw));
+            assert.strictEqual(histMap[j1.id]?.name, 'node.txt');
+            assert.strictEqual(histMap[j2.id]?.name, 'big-node.log');
+            pass('node: history TSV sync');
+
+            const pe1 = await runScript(PASTE_SCRIPT, [encSingle.id, 'pw123'], { env: envs.node });
+            assert.strictEqual(pe1.status, 0, `node decrypt single failed: ${pe1.stderr}`);
+            assert.strictEqual(pe1.stdout, 'top secret single paste\n');
+
+            const pe2 = await runScript(PASTE_SCRIPT, [encMulti.id, 'pw456'], { env: envs.node });
+            assert.strictEqual(pe2.status, 0, `node decrypt multi failed: ${pe2.stderr}`);
+            assert.strictEqual(pe2.stdout, largeLines);
+
+            const bad = await runScript(PASTE_SCRIPT, [encSingle.id, 'wrong'], { env: envs.node });
+            assert.notStrictEqual(bad.status, 0, 'node decrypt should fail with wrong password');
+            pass('node: encrypted single/multi + wrong password');
+
+            // Cross-read by python3
+            const pp = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.python3 });
+            assert.strictEqual(pp.status, 0, `cross-read node->python3 failed: ${pp.stderr}`);
+            assert.strictEqual(pp.stdout, largeLines);
+            pass('cross: node -> python3 multi-part');
+        }
+
+        // 3. pure sh + curl + base64 fallback
+        {
+            const c1 = await runScript(COPY_SCRIPT, ['', 'sh.txt'], { input: shortText, env: envs.sh });
+            assert.strictEqual(c1.status, 0, `sh copy failed: ${c1.stderr}`);
+            const j1 = JSON.parse(c1.stdout);
+            assert.strictEqual(j1.url, `${baseUrl}/${j1.id}`);
+            const p1 = await runScript(PASTE_SCRIPT, [j1.id], { env: envs.sh });
+            assert.strictEqual(p1.status, 0, `sh paste failed: ${p1.stderr}`);
+            assert.strictEqual(p1.stdout, shortText);
+            pass('sh: single copy/paste');
+
+            const c2 = await runScript(COPY_SCRIPT, ['', 'big-sh.txt'], { input: shMultiText, env: envs.sh });
+            assert.strictEqual(c2.status, 0, `sh multi copy failed: ${c2.stderr}`);
+            const j2 = JSON.parse(c2.stdout);
+            assert.ok(j2.parts > 1, `expected sh parts > 1, got ${j2.parts}`);
+            const p2 = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.sh });
+            assert.strictEqual(p2.status, 0, `sh multi paste failed: ${p2.stderr}`);
+            assert.strictEqual(p2.stdout, shMultiText);
+            pass(`sh: multi-part copy/paste (${j2.parts} parts)`);
+
+            // Cross-read sh plain base64url paste by node and python3
+            const pn = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.node });
+            assert.strictEqual(pn.status, 0, `cross-read sh->node failed: ${pn.stderr}`);
+            assert.strictEqual(pn.stdout, shMultiText);
+            const pp = await runScript(PASTE_SCRIPT, [j2.id], { env: envs.python3 });
+            assert.strictEqual(pp.status, 0, `cross-read sh->python3 failed: ${pp.stderr}`);
+            assert.strictEqual(pp.stdout, shMultiText);
+            pass('cross: sh -> node & python3 multi-part');
+
+            // sh paste rejects encrypted paste with clear message
+            const pe = await runScript(PASTE_SCRIPT, [encSingle.id, 'pw123'], { env: envs.sh });
+            assert.notStrictEqual(pe.status, 0, 'sh paste should reject encrypted pastes');
+            assert.match(pe.stderr, /encrypted/i);
+            pass('sh: rejects encrypted paste cleanly');
+        }
+
+        console.log(`\nAll ${passed.length} integration checks passed!`);
+    } finally {
+        server.close();
+        fs.rmSync(nodeOnlyBin, { recursive: true, force: true });
+        fs.rmSync(shOnlyBin, { recursive: true, force: true });
+    }
+}
+
+runTests().catch((err) => {
+    console.error('\nIntegration tests FAILED:', err);
+    process.exit(1);
+});

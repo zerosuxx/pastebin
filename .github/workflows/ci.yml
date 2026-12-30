@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install Python cryptography for AES-GCM tests
+        run: pip install cryptography
+
+      - name: Syntax checks
+        run: |
+          node --check core.js
+          node --check script.js
+          sh -n copy
+          sh -n paste
+
+      - name: CLI integration tests (python3, node, sh fallbacks)
+        run: node tests/integration.test.js

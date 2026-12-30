@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-30
+
+### Added
+- Integration test suite (`tests/integration.test.js`) with a local mock `keyvalue.immanuel.co` server enforcing the 260-char URL path limit across all 3 CLI fallbacks (`python3`, `node`, pure `sh + curl + base64`).
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`) running syntax checks and integration tests (including Python `cryptography` AES-GCM tests) on push and PR.
+- Optional `PB_API_BASE` override in `core.js`, `copy`, and `paste` for testing against mock servers.
+
+### Fixed
+- `copy` and `paste` pure `sh` fallback failed with `APP_KEY: unbound variable` because `APP_KEY` extraction ran after the fallback branch.
+- `paste` pure `sh` fallback failed on BSD `tr` with `tr: illegal option -- _`; added `--` before `'-_'` / `'+/'`.
+
 ## [0.17.0] - 2026-12-30
 
 ### Added

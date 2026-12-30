@@ -4,10 +4,19 @@ set -eu
 HISTORY_KEY="${1:-}"
 PASTE_NAME="${2:-cli}"
 BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
-API_BASE="https://keyvalue.immanuel.co/api/KeyVal"
+API_BASE="${PB_API_BASE:-https://keyvalue.immanuel.co/api/KeyVal}"
 
 if ! command -v curl >/dev/null 2>&1; then
     echo "Error: curl is required." >&2
+    exit 1
+fi
+
+APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+if [ -z "$APP_KEY" ]; then
+    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+fi
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
     exit 1
 fi
 
@@ -84,7 +93,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     fi
 
     b64url_file() {
-        base64 < "$1" | tr -d '\r\n=' | tr '+/' '-_'
+        base64 < "$1" | tr -d '\r\n=' | tr -- '+/' '-_'
     }
 
     gen_id() {
@@ -220,15 +229,6 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     fi
     printf '{"id":"%s","url":"%s/%s","parts":%d}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID" "$PART_COUNT"
     exit 0
-fi
-
-APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
-if [ -z "$APP_KEY" ]; then
-    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
-fi
-if [ -z "$APP_KEY" ]; then
-    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
-    exit 1
 fi
 
 PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" python3 -c '
