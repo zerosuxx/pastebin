@@ -15,11 +15,36 @@ Minimal, zero-build pastebin web app hosted at **pb.zer0.hu** and backed by [`ke
 - **Dark / Light Theme:** Dark by default with a persistent theme toggle.
 - **Keyboard Shortcuts:** `Ctrl/Cmd + S` to save, `Tab` to insert 2 spaces in the editor.
 
+## CLI Usage
+
+Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/script.js` via `curl` and require `python3` (`cryptography` package only needed when decrypting AES-256-GCM pastes).
+
+### Paste (read)
+
+```sh
+curl -fsSL https://pb.zer0.hu/paste | sh -s -- <id>
+curl -fsSL https://pb.zer0.hu/paste | sh -s -- <id> <password>
+```
+
+### Copy (save from stdin)
+
+Outputs JSON (`{"id":"...","url":"https://pb.zer0.hu/..."}`, plus `"parts"` for multi-part pastes) and automatically chunks large inputs just like the web UI.
+
+```sh
+# Without history key
+echo "hello world" | sh -c "$(curl -fsSL https://pb.zer0.hu/copy)"
+
+# With history key and optional paste name
+sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt < notes.txt
+```
+
 ## Structure
 
 - `index.html` – App markup
 - `styles.css` – Theme variables, responsive layout, editor & syntax colors
-- `script.js` – Compression, API client, history sync, syntax highlighting
+- `script.js` – Compression, encryption, API client, history sync, syntax highlighting
+- `copy` – CLI script to save stdin (with multi-part chunking & history sync)
+- `paste` – CLI script to fetch/decrypt pastes to stdout
 - `404.html` – GitHub Pages SPA fallback for `/<id>` routes
 - `favicon.svg` – Brand favicon
 - `CNAME` – Custom domain (`pb.zer0.hu`)

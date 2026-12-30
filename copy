@@ -1,0 +1,321 @@
+#!/bin/sh
+set -eu
+
+HISTORY_KEY="${1:-}"
+PASTE_NAME="${2:-cli}"
+BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
+API_BASE="https://keyvalue.immanuel.co/api/KeyVal"
+
+if ! command -v curl >/dev/null 2>&1; then
+    echo "Error: curl is required." >&2
+    exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is required." >&2
+    exit 1
+fi
+
+APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1)
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/script.js" >&2
+    exit 1
+fi
+
+PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" python3 -c '
+import base64
+import json
+import os
+import random
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+
+APP_KEY = os.environ["PB_APP_KEY"]
+API_BASE = os.environ["PB_API_BASE"]
+BASE_URL = os.environ["PB_BASE_URL"].rstrip("/")
+HISTORY_KEY = os.environ.get("PB_HISTORY_KEY", "").strip()
+PASTE_NAME = os.environ.get("PB_NAME", "cli").replace("\r", " ").replace("\n", " ").replace("\x1f", " ").strip()
+
+MAX_PATH_LENGTH = 260
+UPDATE_PATH_PREFIX = f"/api/KeyVal/UpdateValue/{APP_KEY}/"
+ID_LENGTH = 6
+ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+MAX_VALUE_LENGTH = MAX_PATH_LENGTH - len(UPDATE_PATH_PREFIX) - ID_LENGTH - 1
+CHUNK_TARGET_LENGTH = MAX_VALUE_LENGTH - 16
+DUMMY_NEXT_ID = "a9zQ7x"
+DUMMY_TS = "t8mK3p"
+PART_MARKER = "\x1e"
+TS_MARKER = "\x1f"
+MAX_RETRIES = 5
+
+
+def to_base36(num: int) -> str:
+    chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if num == 0:
+        return "0"
+    out = []
+    while num > 0:
+        num, rem = divmod(num, 36)
+        out.append(chars[rem])
+    return "".join(reversed(out))
+
+
+def b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def b64url_decode(text: str) -> bytes:
+    pad = "=" * ((4 - len(text) % 4) % 4)
+    return base64.urlsafe_b64decode(text + pad)
+
+
+def encode_text(text: str) -> str:
+    raw = text.encode("utf-8")
+    plain = "0" + b64url_encode(raw)
+    comp = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-zlib.MAX_WBITS)
+    deflated_bytes = comp.compress(raw) + comp.flush()
+    deflated = "1" + b64url_encode(deflated_bytes)
+    return deflated if len(deflated) < len(plain) else plain
+
+
+def decode_text(encoded: str) -> str:
+    if not encoded:
+        return ""
+    prefix = encoded[0]
+    body = encoded[1:]
+    if prefix == "1":
+        raw = zlib.decompress(b64url_decode(body), -zlib.MAX_WBITS)
+        return raw.decode("utf-8")
+    if prefix == "0":
+        return b64url_decode(body).decode("utf-8")
+    return b64url_decode(encoded).decode("utf-8")
+
+
+def unwrap_api_string(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed:
+        return ""
+    try:
+        parsed = json.loads(trimmed)
+        return parsed if isinstance(parsed, str) else json.dumps(parsed)
+    except Exception:
+        if trimmed.startswith("\x22") and trimmed.endswith("\x22"):
+            return trimmed[1:-1]
+        return trimmed
+
+
+def max_val_len_for_key(item_key: str) -> int:
+    enc_len = len(urllib.parse.quote(item_key, safe=""))
+    return max(0, MAX_PATH_LENGTH - len(UPDATE_PATH_PREFIX) - enc_len - 1)
+
+
+def request_with_retry(url: str, method: str = "GET") -> str:
+    last_err = None
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            headers = {"Content-Length": "0"} if method == "POST" else {}
+            req = urllib.request.Request(url, method=method, headers=headers)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if (e.code != 429 and e.code < 500) or attempt == MAX_RETRIES:
+                raise
+        except Exception as e:
+            last_err = e
+            if attempt == MAX_RETRIES:
+                raise
+        delay = 0.3 * (2 ** attempt) + random.random() * 0.1
+        time.sleep(delay)
+    raise last_err or RuntimeError("Request failed")
+
+
+def get_value(item_key: str) -> str:
+    q_app = urllib.parse.quote(APP_KEY, safe="")
+    q_key = urllib.parse.quote(item_key, safe="")
+    url = f"{API_BASE}/GetValue/{q_app}/{q_key}"
+    return unwrap_api_string(request_with_retry(url, "GET"))
+
+
+def update_value(item_key: str, item_val: str) -> str:
+    max_len = max_val_len_for_key(item_key)
+    if len(item_val) > max_len:
+        raise ValueError(f"Value exceeds URL limit ({len(item_val)} / {max_len})")
+    q_app = urllib.parse.quote(APP_KEY, safe="")
+    q_key = urllib.parse.quote(item_key, safe="")
+    url = f"{API_BASE}/UpdateValue/{q_app}/{q_key}/{item_val}"
+    return request_with_retry(url, "POST")
+
+
+def generate_id() -> str:
+    return "".join(ID_ALPHABET[secrets.randbelow(len(ID_ALPHABET))] for _ in range(ID_LENGTH))
+
+
+def generate_unique_ids(count: int):
+    ids = []
+    seen = set()
+    while len(ids) < count:
+        i = generate_id()
+        if i not in seen:
+            seen.add(i)
+            ids.append(i)
+    return ids
+
+
+def serialize_single(name: str, content: str, ts: str) -> str:
+    header = f"{name}{TS_MARKER}{ts}" if ts else name
+    return f"{header}\n{content}"
+
+
+def serialize_part(idx: int, next_id: str, name: str, chunk: str, ts: str) -> str:
+    if idx == 0:
+        header = f"{name}{TS_MARKER}{ts}" if ts else name
+        return f"{PART_MARKER}{next_id}\n{header}\n{chunk}"
+    return f"{PART_MARKER}{next_id}\n{chunk}"
+
+
+def chunk_fits(idx: int, name: str, chunk: str) -> bool:
+    encoded = encode_text(serialize_part(idx, DUMMY_NEXT_ID, name, chunk, DUMMY_TS))
+    return len(encoded) <= CHUNK_TARGET_LENGTH
+
+
+def split_lines_keep_ends(text: str):
+    lines = text.splitlines(keepends=True)
+    return lines if lines else [text]
+
+
+def split_text_into_chunks(name: str, full_text: str):
+    if len(encode_text(serialize_single(name, full_text, DUMMY_TS))) <= MAX_VALUE_LENGTH:
+        return [full_text]
+
+    lines = split_lines_keep_ends(full_text)
+    chunks = []
+    part_idx = 0
+    off = 0
+
+    while off < len(lines):
+        rem = "".join(lines[off:])
+        if chunk_fits(part_idx, name, rem):
+            chunks.append(rem)
+            break
+
+        lo, hi, best = 1, len(lines) - off, 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = "".join(lines[off:off + mid])
+            if chunk_fits(part_idx, name, cand):
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+
+        if best > 0:
+            chunks.append("".join(lines[off:off + best]))
+            off += best
+            part_idx += 1
+            continue
+
+        huge = lines[off]
+        clo, chi, cbest = 1, len(huge), 1
+        while clo <= chi:
+            mid = (clo + chi) // 2
+            if chunk_fits(part_idx, name, huge[:mid]):
+                cbest = mid
+                clo = mid + 1
+            else:
+                chi = mid - 1
+
+        chunks.append(huge[:cbest])
+        rest = huge[cbest:]
+        if rest:
+            lines[off] = rest
+        else:
+            off += 1
+        part_idx += 1
+
+    return chunks if chunks else [""]
+
+
+def parse_history(raw_text: str):
+    trimmed = raw_text.strip()
+    if not trimmed:
+        return []
+    if trimmed.startswith("{"):
+        obj = json.loads(trimmed)
+        if isinstance(obj, dict):
+            return [(str(k), str(v.get("name", "Untitled") if isinstance(v, dict) else v), str(v.get("ts", "") if isinstance(v, dict) else "")) for k, v in obj.items()]
+        return []
+    entries = []
+    for line in trimmed.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if parts[0].strip():
+            entries.append((parts[0].strip(), (parts[1] if len(parts) > 1 else "").strip() or "Untitled", (parts[2] if len(parts) > 2 else "").strip()))
+    return entries
+
+
+def update_history(history_key: str, root_id: str, name: str, ts: str):
+    try:
+        raw = get_value(history_key)
+        entries = [] if (not raw or raw == "\x27\x27") else parse_history(decode_text(raw))
+    except Exception:
+        entries = []
+
+    entries = [e for e in entries if e[0] != root_id]
+    entries.append((root_id, name or "Untitled", ts))
+
+    lines = []
+    for eid, ename, ets in entries:
+        clean_name = ename.replace("\t", " ").replace("\r", " ").replace("\n", " ").strip() or "Untitled"
+        lines.append(f"{eid}\t{clean_name}\t{ets}" if ets else f"{eid}\t{clean_name}")
+    encoded = encode_text("\n".join(lines))
+    max_len = max_val_len_for_key(history_key)
+    if len(encoded) > max_len:
+        print(f"Warning: history is full ({len(encoded)} / {max_len} chars), skipped.", file=sys.stderr)
+        return
+    update_value(history_key, encoded)
+
+
+def main():
+    content = sys.stdin.read()
+    if not content.strip():
+        print("Error: stdin is empty.", file=sys.stderr)
+        sys.exit(1)
+
+    ts = to_base36(int(time.time()))
+    single_encoded = encode_text(serialize_single(PASTE_NAME, content, ts))
+
+    if len(single_encoded) <= MAX_VALUE_LENGTH:
+        root_id = generate_id()
+        update_value(root_id, single_encoded)
+        parts_count = 1
+    else:
+        chunks = split_text_into_chunks(PASTE_NAME, content)
+        ids = generate_unique_ids(len(chunks))
+        root_id = ids[0]
+        parts_count = len(chunks)
+        for idx, chunk in enumerate(chunks):
+            next_id = ids[idx + 1] if idx < len(chunks) - 1 else ""
+            encoded = encode_text(serialize_part(idx, next_id, PASTE_NAME, chunk, ts))
+            update_value(ids[idx], encoded)
+
+    if HISTORY_KEY:
+        try:
+            update_history(HISTORY_KEY, root_id, PASTE_NAME, ts)
+        except Exception as e:
+            print(f"Warning: failed to update history {HISTORY_KEY}: {e}", file=sys.stderr)
+
+    result = {"id": root_id, "url": f"{BASE_URL}/{root_id}"}
+    if parts_count > 1:
+        result["parts"] = parts_count
+    print(json.dumps(result))
+
+
+main()
+'

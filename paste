@@ -1,0 +1,203 @@
+#!/bin/sh
+set -eu
+
+PASTE_ID="${1:-}"
+PASSWORD="${2:-}"
+BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
+API_BASE="https://keyvalue.immanuel.co/api/KeyVal"
+
+if [ -z "$PASTE_ID" ]; then
+    echo "Usage: paste <id> [password]" >&2
+    exit 1
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+    echo "Error: curl is required." >&2
+    exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is required." >&2
+    exit 1
+fi
+
+APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1)
+if [ -z "$APP_KEY" ]; then
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/script.js" >&2
+    exit 1
+fi
+
+PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_ID="$PASTE_ID" PB_PASSWORD="$PASSWORD" python3 - <<'PY'
+import base64
+import hashlib
+import json
+import os
+import random
+import struct
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+
+APP_KEY = os.environ["PB_APP_KEY"]
+API_BASE = os.environ["PB_API_BASE"]
+PASTE_ID = os.environ["PB_ID"].strip()
+PASSWORD = os.environ.get("PB_PASSWORD", "")
+
+PART_MARKER = "\x1e"
+TS_MARKER = "\x1f"
+ENC_HEAD = "2"
+ENC_CONT = "3"
+ENC_SALT_BYTES = 8
+ENC_IV_BYTES = 12
+ENC_TAG_BYTES = 16
+ENC_ITERATIONS = 100000
+MAX_RETRIES = 5
+
+
+def b64url_decode(text: str) -> bytes:
+    pad = "=" * ((4 - len(text) % 4) % 4)
+    return base64.urlsafe_b64decode(text + pad)
+
+
+def unwrap_api_string(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed:
+        return ""
+    try:
+        parsed = json.loads(trimmed)
+        return parsed if isinstance(parsed, str) else json.dumps(parsed)
+    except Exception:
+        if trimmed.startswith('"') and trimmed.endswith('"'):
+            return trimmed[1:-1]
+        return trimmed
+
+
+def get_value(item_key: str) -> str:
+    url = f"{API_BASE}/GetValue/{urllib.parse.quote(APP_KEY, safe='')}/{urllib.parse.quote(item_key, safe='')}"
+    last_err = None
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            req = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return unwrap_api_string(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if (e.code != 429 and e.code < 500) or attempt == MAX_RETRIES:
+                raise
+        except Exception as e:
+            last_err = e
+            if attempt == MAX_RETRIES:
+                raise
+        time.sleep(0.3 * (2 ** attempt) + random.random() * 0.1)
+    raise last_err or RuntimeError("Request failed")
+
+
+def decode_text(encoded: str) -> str:
+    if not encoded:
+        return ""
+    prefix = encoded[0]
+    body = encoded[1:]
+    if prefix == "1":
+        return zlib.decompress(b64url_decode(body), -zlib.MAX_WBITS).decode("utf-8")
+    if prefix == "0":
+        return b64url_decode(body).decode("utf-8")
+    return b64url_decode(encoded).decode("utf-8")
+
+
+def unpack_bytes(packed: bytes) -> str:
+    if not packed:
+        return ""
+    if packed[0] == 1:
+        return zlib.decompress(packed[1:], -zlib.MAX_WBITS).decode("utf-8")
+    return packed[1:].decode("utf-8")
+
+
+def derive_part_iv(iv_base: bytes, part_idx: int) -> bytes:
+    iv = bytearray(iv_base)
+    val = struct.unpack(">I", iv[-4:])[0]
+    iv[-4:] = struct.pack(">I", (val ^ part_idx) & 0xFFFFFFFF)
+    return bytes(iv)
+
+
+def decrypt_aes_gcm(key: bytes, iv: bytes, cipher_and_tag: bytes) -> bytes:
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        print("Error: python3 'cryptography' package is required to decrypt AES-256-GCM pastes.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        return AESGCM(key).decrypt(iv, cipher_and_tag, None)
+    except Exception:
+        print("Error: wrong password or corrupted encrypted data.", file=sys.stderr)
+        sys.exit(1)
+
+
+def parse_stored(raw: str):
+    if raw.startswith(PART_MARKER):
+        nl = raw.find("\n")
+        if nl != -1:
+            return True, raw[1:nl], raw[nl + 1:]
+    return False, "", raw
+
+
+def strip_name_header(text: str) -> str:
+    nl = text.find("\n")
+    if nl == -1:
+        return text
+    return text[nl + 1:]
+
+
+def main():
+    first_raw = get_value(PASTE_ID)
+    if not first_raw or first_raw == "''":
+        print(f"Error: paste '{PASTE_ID}' not found.", file=sys.stderr)
+        sys.exit(1)
+
+    enc_key = None
+    enc_iv_base = None
+
+    if first_raw[0] == ENC_HEAD:
+        if not PASSWORD:
+            print(f"Error: paste '{PASTE_ID}' is encrypted. Pass password as the 2nd argument.", file=sys.stderr)
+            sys.exit(1)
+        combined = b64url_decode(first_raw[1:])
+        salt = combined[:ENC_SALT_BYTES]
+        enc_iv_base = combined[ENC_SALT_BYTES:ENC_SALT_BYTES + ENC_IV_BYTES]
+        cipher_and_tag = combined[ENC_SALT_BYTES + ENC_IV_BYTES:]
+        enc_key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode("utf-8"), salt, ENC_ITERATIONS, dklen=32)
+        plain = decrypt_aes_gcm(enc_key, derive_part_iv(enc_iv_base, 0), cipher_and_tag)
+        first_decoded = unpack_bytes(plain)
+    elif first_raw[0] == ENC_CONT:
+        print("Error: this is a continuation part of an encrypted paste. Pass Part 1 ID instead.", file=sys.stderr)
+        sys.exit(1)
+    else:
+        first_decoded = decode_text(first_raw)
+
+    is_multi, next_id, rest = parse_stored(first_decoded)
+    parts = [strip_name_header(rest)]
+
+    if is_multi:
+        seen = {PASTE_ID}
+        while next_id and next_id not in seen:
+            seen.add(next_id)
+            part_idx = len(parts)
+            part_raw = get_value(next_id)
+            if not part_raw or part_raw == "''":
+                print(f"Warning: missing part '{next_id}'.", file=sys.stderr)
+                break
+            if enc_key is not None:
+                plain = decrypt_aes_gcm(enc_key, derive_part_iv(enc_iv_base, part_idx), b64url_decode(part_raw[1:]))
+                part_decoded = unpack_bytes(plain)
+            else:
+                part_decoded = decode_text(part_raw)
+            _, next_id, part_rest = parse_stored(part_decoded)
+            parts.append(part_rest)
+
+    sys.stdout.write("".join(parts))
+
+
+main()
+PY
