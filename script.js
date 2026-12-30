@@ -895,6 +895,8 @@ async function copyToClipboard(text, successMsg) {
 }
 
 const QR_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="17"></line><line x1="14" y1="21" x2="17" y2="21"></line><line x1="21" y1="21" x2="21" y2="21"></line></svg>`;
+const VIEW_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+const LOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
 
 let activeQrUrl = '';
 let activeViewPaste = null;
@@ -1333,18 +1335,20 @@ function renderHistory(historyKey) {
 
         const viewBtn = document.createElement('button');
         viewBtn.type = 'button';
-        viewBtn.className = 'btn btn-secondary history-action-btn';
-        viewBtn.textContent = 'View';
+        viewBtn.className = 'history-item-qr';
+        viewBtn.innerHTML = VIEW_ICON_SVG;
         viewBtn.title = `Preview /${id} in modal`;
+        viewBtn.setAttribute('aria-label', `Preview /${id} in modal`);
         viewBtn.addEventListener('click', () => {
             openViewModal(id, name || '');
         });
 
         const loadBtn = document.createElement('button');
         loadBtn.type = 'button';
-        loadBtn.className = 'btn btn-secondary history-action-btn';
-        loadBtn.textContent = 'Load';
+        loadBtn.className = 'history-item-qr';
+        loadBtn.innerHTML = LOAD_ICON_SVG;
         loadBtn.title = `Load /${id} into editor`;
+        loadBtn.setAttribute('aria-label', `Load /${id} into editor`);
         loadBtn.addEventListener('click', () => {
             setUrlForPaste(id);
             loadPaste(id);
