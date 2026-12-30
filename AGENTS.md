@@ -27,3 +27,9 @@ Always use [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 
 Common types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `chore`.
+
+## Versioning & Changelog
+
+- Follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
+- Always update [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog format) and the footer version link in `index.html` when shipping user-facing changes or fixes.
+- Tag releases with matching annotated Git tags (e.g., `v0.1.0`).
