@@ -852,6 +852,34 @@ body {
     white-space: nowrap;
 }
 
+.history-source-badge {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    line-height: 1.3;
+    padding: 0.1rem 0.42rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-hover);
+    color: var(--fg-muted);
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.history-source-badge.is-remote {
+    color: var(--accent);
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.25);
+}
+
+.history-source-badge.is-both {
+    color: var(--accent);
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.3);
+}
+
 .history-item-remove {
     flex-shrink: 0;
     background: none;

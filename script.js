@@ -1051,6 +1051,24 @@ function renderHistory(historyKey) {
         link.appendChild(idBadge);
         link.appendChild(nameEl);
 
+        const inLocal = Object.prototype.hasOwnProperty.call(localHistory, id);
+        const inRemote = Boolean(historyKey) && Object.prototype.hasOwnProperty.call(remoteHistory, id);
+        const sourceBadge = document.createElement('span');
+        sourceBadge.className = 'history-source-badge';
+        if (inLocal && inRemote) {
+            sourceBadge.classList.add('is-both');
+            sourceBadge.textContent = `local + ${historyKey}`;
+            sourceBadge.title = `Saved in localStorage and remote history "${historyKey}"`;
+        } else if (inRemote) {
+            sourceBadge.classList.add('is-remote');
+            sourceBadge.textContent = historyKey;
+            sourceBadge.title = `Remote history "${historyKey}"`;
+        } else {
+            sourceBadge.classList.add('is-local');
+            sourceBadge.textContent = 'local';
+            sourceBadge.title = 'Saved in localStorage';
+        }
+
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'history-item-remove';
@@ -1059,6 +1077,7 @@ function renderHistory(historyKey) {
         removeBtn.addEventListener('click', () => removeFromHistory(id));
 
         row.appendChild(link);
+        row.appendChild(sourceBadge);
         row.appendChild(removeBtn);
         elements.historyList.appendChild(row);
     }
