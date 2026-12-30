@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-30
+
+### Fixed
+- Adjusted value limit to match `keyvalue.immanuel.co`'s actual ASP.NET `maxUrlLength = 260` path limit (`220` chars per 6-char paste ID, `204` chunk target margin, and dynamic `226 - historyKey.length` limit for remote history), preventing HTTP 400 errors on save.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

@@ -4,7 +4,7 @@ Minimal, zero-build pastebin web app hosted at **pb.zer0.hu** and backed by [`ke
 
 ## Features
 
-- **Compression:** Uses browser-native `deflate-raw` (`CompressionStream` / `DecompressionStream`) + Base64url encoding (auto-falls back to plain Base64url if shorter) to maximize snippet size within the 1024-character limit.
+- **Compression:** Uses browser-native `deflate-raw` (`CompressionStream` / `DecompressionStream`) + Base64url encoding (auto-falls back to plain Base64url if shorter) to maximize snippet size within the `keyvalue.immanuel.co` URL path limit (220 chars per 6-char paste key).
 - **Syntax Highlighting:** Live language-specific highlighting via `highlight.js` with auto-detection from file extension and snippet content.
 - **Clean URLs:** Pastes are served at `/<id>` (GitHub Pages SPA redirect handled by `404.html` via `sessionStorage`, no query params).
 - **History Sync:**

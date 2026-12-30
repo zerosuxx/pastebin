@@ -1,14 +1,16 @@
 const APP_KEY = 'emob4cwh';
 const API_BASE = 'https://keyvalue.immanuel.co/api/KeyVal';
-const MAX_VALUE_LENGTH = 1024;
-const CHUNK_TARGET_LENGTH = MAX_VALUE_LENGTH - 24;
+const UPDATE_PATH_PREFIX = `/api/KeyVal/UpdateValue/${APP_KEY}/`;
+const MAX_PATH_LENGTH = 260;
+const ID_LENGTH = 6;
+const MAX_VALUE_LENGTH = MAX_PATH_LENGTH - UPDATE_PATH_PREFIX.length - ID_LENGTH - 1;
+const CHUNK_TARGET_LENGTH = MAX_VALUE_LENGTH - 16;
 const API_MAX_RETRIES = 5;
 const API_RETRY_BASE_DELAY_MS = 300;
 const HISTORY_STORAGE_KEY = 'pb_history_key';
 const LOCAL_HISTORY_STORAGE_KEY = 'pb_local_history';
 const THEME_STORAGE_KEY = 'pb_theme';
 const REDIRECT_ID_KEY = 'pb_redirect_id';
-const ID_LENGTH = 6;
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const DUMMY_NEXT_ID = 'a9zQ7x';
 const DUMMY_TS = 't8mK3p';
@@ -399,9 +401,15 @@ async function getValue(itemKey) {
     return unwrapApiString(raw);
 }
 
+function getMaxValueLengthForKey(itemKey) {
+    const encodedKeyLen = encodeURIComponent(itemKey).length;
+    return Math.max(0, MAX_PATH_LENGTH - UPDATE_PATH_PREFIX.length - encodedKeyLen - 1);
+}
+
 async function updateValue(itemKey, itemVal) {
-    if (itemVal.length > MAX_VALUE_LENGTH) {
-        throw new Error(`Value exceeds limit (${itemVal.length} / ${MAX_VALUE_LENGTH})`);
+    const maxLen = getMaxValueLengthForKey(itemKey);
+    if (itemVal.length > maxLen) {
+        throw new Error(`Value exceeds URL limit (${itemVal.length} / ${maxLen})`);
     }
     const res = await fetchWithRetry(
         `${API_BASE}/UpdateValue/${encodeURIComponent(APP_KEY)}/${encodeURIComponent(itemKey)}/${itemVal}`,
@@ -1319,8 +1327,9 @@ async function fetchHistory(historyKey) {
 async function saveHistoryMap(historyKey, historyMap) {
     const serialized = serializeHistoryMap(historyMap);
     const { encoded } = await encodeText(serialized);
-    if (encoded.length > MAX_VALUE_LENGTH) {
-        throw new Error(`History is full (${encoded.length} / ${MAX_VALUE_LENGTH} chars).`);
+    const maxLen = getMaxValueLengthForKey(historyKey);
+    if (encoded.length > maxLen) {
+        throw new Error(`History is full (${encoded.length} / ${maxLen} chars).`);
     }
     await updateValue(historyKey, encoded);
 }
