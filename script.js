@@ -9,6 +9,8 @@ const THEME_STORAGE_KEY = 'pb_theme';
 const REDIRECT_ID_KEY = 'pb_redirect_id';
 const ID_LENGTH = 6;
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const DUMMY_NEXT_ID = '000000';
+const PART_MARKER = '\x1e';
 
 const EXTENSION_LANGUAGE_MAP = {
     js: 'javascript',
@@ -52,12 +54,11 @@ const elements = {
     nameInput: document.getElementById('paste-name'),
     historyKeyInput: document.getElementById('history-key'),
     loadHistoryBtn: document.getElementById('load-history-btn'),
-    contentInput: document.getElementById('paste-content'),
-    codeHighlight: document.getElementById('code-highlight'),
-    codeHighlightInner: document.getElementById('code-highlight-inner'),
+    editorBlocks: document.getElementById('editor-blocks'),
     languageSelect: document.getElementById('language-select'),
     detectedLangBadge: document.getElementById('detected-lang-badge'),
     editorModeLabel: document.getElementById('editor-mode-label'),
+    resplitBtn: document.getElementById('resplit-btn'),
     copyCodeBtn: document.getElementById('copy-code-btn'),
     clearBtn: document.getElementById('clear-btn'),
     newPasteBtn: document.getElementById('new-paste-btn'),
@@ -72,12 +73,11 @@ const elements = {
     historyList: document.getElementById('history-list'),
     toastContainer: document.getElementById('toast-container'),
     themeToggleBtn: document.getElementById('theme-toggle-btn'),
-    themeIconSun: document.getElementById('theme-icon-sun'),
-    themeIconMoon: document.getElementById('theme-icon-moon'),
 };
 
 let remoteHistory = {};
 let localHistory = readLocalHistory();
+let blockRefs = [];
 let meterSeq = 0;
 
 /* -------------------------------- Theme --------------------------------- */
@@ -111,64 +111,91 @@ function detectLanguageFromName(name) {
     return EXTENSION_LANGUAGE_MAP[ext] || '';
 }
 
-function updateHighlight() {
-    const code = elements.contentInput.value;
+function resolveHighlightLanguage() {
     const selectedLang = elements.languageSelect.value;
+    if (selectedLang !== 'auto') {
+        return { lang: selectedLang, isAuto: false };
+    }
+    const fromExt = detectLanguageFromName(elements.nameInput.value);
+    if (fromExt) {
+        return { lang: fromExt, isAuto: true };
+    }
+    return { lang: '', isAuto: true };
+}
 
-    // Ensure trailing newline renders with the same height as the textarea
+function updateBlockHighlight(ref, resolvedLang, autoDetectedFallback) {
+    const code = ref.textarea.value;
     const renderSource = code.endsWith('\n') ? `${code} ` : code;
 
     if (!code) {
-        elements.codeHighlightInner.textContent = '';
-        elements.codeHighlightInner.className = '';
-        elements.detectedLangBadge.hidden = true;
-        return;
+        ref.codeEl.textContent = '';
+        ref.codeEl.className = '';
+        return '';
     }
 
     if (typeof window.hljs === 'undefined') {
-        elements.codeHighlightInner.textContent = renderSource;
-        elements.codeHighlightInner.className = '';
-        elements.detectedLangBadge.hidden = true;
-        return;
+        ref.codeEl.textContent = renderSource;
+        ref.codeEl.className = '';
+        return '';
     }
 
-    const fromExt = selectedLang === 'auto' ? detectLanguageFromName(elements.nameInput.value) : '';
-    const targetLang = selectedLang !== 'auto' ? selectedLang : fromExt;
+    const targetLang = resolvedLang.lang || autoDetectedFallback || '';
 
     if (targetLang === 'plaintext') {
-        elements.codeHighlightInner.textContent = renderSource;
-        elements.codeHighlightInner.className = 'hljs language-plaintext';
-        elements.detectedLangBadge.hidden = true;
-        return;
+        ref.codeEl.textContent = renderSource;
+        ref.codeEl.className = 'hljs language-plaintext';
+        return '';
     }
 
     try {
         if (targetLang && window.hljs.getLanguage(targetLang)) {
             const result = window.hljs.highlight(renderSource, { language: targetLang });
-            elements.codeHighlightInner.innerHTML = result.value;
-            elements.codeHighlightInner.className = `hljs language-${targetLang}`;
-            elements.detectedLangBadge.textContent = selectedLang === 'auto' ? targetLang : '';
-            elements.detectedLangBadge.hidden = selectedLang !== 'auto';
-        } else {
-            const result = window.hljs.highlightAuto(renderSource);
-            elements.codeHighlightInner.innerHTML = result.value;
-            elements.codeHighlightInner.className = 'hljs';
-            const detected = result.language || '';
-            elements.detectedLangBadge.textContent = detected;
-            elements.detectedLangBadge.hidden = !detected;
+            ref.codeEl.innerHTML = result.value;
+            ref.codeEl.className = `hljs language-${targetLang}`;
+            return targetLang;
         }
+        const result = window.hljs.highlightAuto(renderSource);
+        ref.codeEl.innerHTML = result.value;
+        ref.codeEl.className = 'hljs';
+        return result.language || '';
     } catch {
-        elements.codeHighlightInner.textContent = renderSource;
-        elements.codeHighlightInner.className = '';
-        elements.detectedLangBadge.hidden = true;
+        ref.codeEl.textContent = renderSource;
+        ref.codeEl.className = '';
+        return '';
     }
-
-    syncHighlightScroll();
 }
 
-function syncHighlightScroll() {
-    elements.codeHighlight.scrollTop = elements.contentInput.scrollTop;
-    elements.codeHighlight.scrollLeft = elements.contentInput.scrollLeft;
+function updateAllHighlights() {
+    const resolved = resolveHighlightLanguage();
+    const fullText = getFullContent();
+
+    let detectedFallback = '';
+    if (resolved.isAuto && !resolved.lang && fullText && typeof window.hljs !== 'undefined') {
+        try {
+            detectedFallback = window.hljs.highlightAuto(fullText).language || '';
+        } catch {
+            detectedFallback = '';
+        }
+    }
+
+    let badgeLang = '';
+    for (const ref of blockRefs) {
+        const lang = updateBlockHighlight(ref, resolved, detectedFallback);
+        if (lang && !badgeLang) badgeLang = lang;
+        syncBlockScroll(ref);
+    }
+
+    if (resolved.isAuto && badgeLang) {
+        elements.detectedLangBadge.textContent = badgeLang;
+        elements.detectedLangBadge.hidden = false;
+    } else {
+        elements.detectedLangBadge.hidden = true;
+    }
+}
+
+function syncBlockScroll(ref) {
+    ref.preEl.scrollTop = ref.textarea.scrollTop;
+    ref.preEl.scrollLeft = ref.textarea.scrollLeft;
 }
 
 /* ----------------------------- KeyValue API ----------------------------- */
@@ -317,9 +344,12 @@ async function decodeText(encoded) {
     return textDecoder.decode(base64UrlToBytes(encoded));
 }
 
+function cleanPasteName(name) {
+    return name.replace(/[\r\n]+/g, ' ').trim();
+}
+
 function serializePaste(name, content) {
-    const cleanName = name.replace(/[\r\n]+/g, ' ').trim();
-    return `${cleanName}\n${content}`;
+    return `${cleanPasteName(name)}\n${content}`;
 }
 
 function parsePaste(raw) {
@@ -333,6 +363,298 @@ function parsePaste(raw) {
     };
 }
 
+function serializeMultiPart(index, nextId, name, chunk) {
+    if (index === 0) {
+        return `${PART_MARKER}${nextId}\n${cleanPasteName(name)}\n${chunk}`;
+    }
+    return `${PART_MARKER}${nextId}\n${chunk}`;
+}
+
+function parseStoredPayload(raw) {
+    if (raw.startsWith(PART_MARKER)) {
+        const nlIdx = raw.indexOf('\n');
+        if (nlIdx !== -1) {
+            return {
+                isMultiPart: true,
+                nextId: raw.slice(1, nlIdx),
+                rest: raw.slice(nlIdx + 1),
+            };
+        }
+    }
+    return {
+        isMultiPart: false,
+        nextId: '',
+        rest: raw,
+    };
+}
+
+/* ------------------------------- Chunking ------------------------------- */
+
+async function chunkFits(index, name, chunk) {
+    const payload = serializeMultiPart(index, DUMMY_NEXT_ID, name, chunk);
+    const { encoded } = await encodeText(payload);
+    return encoded.length <= MAX_VALUE_LENGTH;
+}
+
+function avoidSurrogateSplit(text, index) {
+    if (index > 0 && index < text.length) {
+        const prev = text.charCodeAt(index - 1);
+        const curr = text.charCodeAt(index);
+        if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) {
+            return index - 1;
+        }
+    }
+    return index;
+}
+
+/**
+ * Splits `fullText` losslessly into chunks where each chunk's compressed
+ * multi-part payload fits within MAX_VALUE_LENGTH.
+ * Prefers splitting on line boundaries before falling back to character splits.
+ */
+async function splitTextIntoChunks(name, fullText) {
+    const single = await encodeText(serializePaste(name, fullText));
+    if (single.encoded.length <= MAX_VALUE_LENGTH) {
+        return [fullText];
+    }
+
+    const lines = fullText.match(/[^\n]*\n|[^\n]+/g) || [fullText];
+    const chunks = [];
+    let partIndex = 0;
+    let lineOffset = 0;
+
+    while (lineOffset < lines.length) {
+        // Check if all remaining lines fit in this part
+        const remainingAll = lines.slice(lineOffset).join('');
+        if (await chunkFits(partIndex, name, remainingAll)) {
+            chunks.push(remainingAll);
+            break;
+        }
+
+        // Binary search the maximum number of complete lines that fit
+        let low = 1;
+        let high = lines.length - lineOffset;
+        let bestLineCount = 0;
+
+        while (low <= high) {
+            const mid = Math.floor((low + high) / 2);
+            const candidate = lines.slice(lineOffset, lineOffset + mid).join('');
+            if (await chunkFits(partIndex, name, candidate)) {
+                bestLineCount = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
+        }
+
+        if (bestLineCount > 0) {
+            chunks.push(lines.slice(lineOffset, lineOffset + bestLineCount).join(''));
+            lineOffset += bestLineCount;
+            partIndex++;
+            continue;
+        }
+
+        // Single line is too big for one chunk: split by character index
+        const hugeLine = lines[lineOffset];
+        let charLow = 1;
+        let charHigh = hugeLine.length;
+        let bestCharCount = 1;
+
+        while (charLow <= charHigh) {
+            let mid = Math.floor((charLow + charHigh) / 2);
+            mid = avoidSurrogateSplit(hugeLine, mid);
+            if (mid < 1) mid = 1;
+            const candidate = hugeLine.slice(0, mid);
+            if (await chunkFits(partIndex, name, candidate)) {
+                bestCharCount = mid;
+                charLow = mid + 1;
+            } else {
+                charHigh = mid - 1;
+            }
+        }
+
+        chunks.push(hugeLine.slice(0, bestCharCount));
+        const remainder = hugeLine.slice(bestCharCount);
+        if (remainder) {
+            lines[lineOffset] = remainder;
+        } else {
+            lineOffset++;
+        }
+        partIndex++;
+    }
+
+    return chunks.length > 0 ? chunks : [''];
+}
+
+/* ----------------------------- Editor Blocks ---------------------------- */
+
+function getParts() {
+    if (blockRefs.length === 0) return [''];
+    return blockRefs.map((ref) => ref.textarea.value);
+}
+
+function getFullContent() {
+    return getParts().join('');
+}
+
+function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
+    const safeParts = parts.length > 0 ? parts : [''];
+    elements.editorBlocks.innerHTML = '';
+    elements.editorBlocks.setAttribute('data-count', String(safeParts.length));
+    blockRefs = [];
+
+    safeParts.forEach((value, idx) => {
+        const block = document.createElement('div');
+        block.className = 'editor-block';
+
+        const header = document.createElement('div');
+        header.className = 'editor-block-header';
+
+        const title = document.createElement('span');
+        title.className = 'editor-block-title';
+        title.textContent = `Part ${idx + 1} / ${safeParts.length}`;
+
+        const actions = document.createElement('div');
+        actions.className = 'editor-block-actions';
+
+        const sizeBadge = document.createElement('span');
+        sizeBadge.className = 'part-size-badge';
+        sizeBadge.textContent = `0 / ${MAX_VALUE_LENGTH}`;
+
+        const copyPartBtn = document.createElement('button');
+        copyPartBtn.type = 'button';
+        copyPartBtn.className = 'btn-link';
+        copyPartBtn.textContent = 'Copy';
+
+        actions.appendChild(sizeBadge);
+        actions.appendChild(copyPartBtn);
+        header.appendChild(title);
+        header.appendChild(actions);
+
+        const container = document.createElement('div');
+        container.className = 'code-container';
+
+        const preEl = document.createElement('pre');
+        preEl.className = 'code-highlight';
+        preEl.setAttribute('aria-hidden', 'true');
+
+        const codeEl = document.createElement('code');
+        preEl.appendChild(codeEl);
+
+        const textarea = document.createElement('textarea');
+        textarea.className = 'code-editor';
+        textarea.placeholder = idx === 0
+            ? 'Paste your code or text here... (Ctrl/Cmd + S to save)'
+            : `Continuation (Part ${idx + 1})...`;
+        textarea.spellcheck = false;
+        textarea.setAttribute('autocapitalize', 'off');
+        textarea.setAttribute('autocomplete', 'off');
+        textarea.setAttribute('autocorrect', 'off');
+        textarea.value = value;
+
+        container.appendChild(preEl);
+        container.appendChild(textarea);
+
+        block.appendChild(header);
+        block.appendChild(container);
+        elements.editorBlocks.appendChild(block);
+
+        const ref = { block, preEl, codeEl, textarea, sizeBadge };
+        blockRefs.push(ref);
+
+        copyPartBtn.addEventListener('click', () => {
+            copyToClipboard(textarea.value, `Part ${idx + 1} copied to clipboard.`);
+        });
+
+        textarea.addEventListener('input', () => {
+            updateAllHighlights();
+            updateSizeMeter({ autoSplitSingle: blockRefs.length === 1 });
+        });
+
+        textarea.addEventListener('paste', () => {
+            setTimeout(async () => {
+                await resplitCurrentContent({ keepFocus: true });
+            }, 0);
+        });
+
+        textarea.addEventListener('scroll', () => syncBlockScroll(ref));
+
+        textarea.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                handleSave();
+                return;
+            }
+
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                const { selectionStart, selectionEnd, value: cur } = textarea;
+                textarea.value = `${cur.slice(0, selectionStart)}  ${cur.slice(selectionEnd)}`;
+                textarea.selectionStart = textarea.selectionEnd = selectionStart + 2;
+                updateAllHighlights();
+                updateSizeMeter({ autoSplitSingle: blockRefs.length === 1 });
+            }
+        });
+    });
+
+    elements.copyCodeBtn.textContent = safeParts.length > 1 ? 'Copy All' : 'Copy';
+    updateAllHighlights();
+
+    if (focusIndex >= 0 && blockRefs[focusIndex]) {
+        const target = blockRefs[focusIndex].textarea;
+        target.focus();
+        if (caretPos >= 0) {
+            const clamped = Math.min(caretPos, target.value.length);
+            target.selectionStart = target.selectionEnd = clamped;
+        }
+    }
+}
+
+async function resplitCurrentContent({ keepFocus = false } = {}) {
+    const name = elements.nameInput.value;
+    const fullText = getFullContent();
+    if (!fullText) return;
+
+    const currentParts = getParts();
+    const chunks = await splitTextIntoChunks(name, fullText);
+
+    const changed =
+        chunks.length !== currentParts.length ||
+        chunks.some((c, i) => c !== currentParts[i]);
+
+    if (!changed) {
+        updateSizeMeter();
+        return;
+    }
+
+    let focusIndex = -1;
+    let caretPos = -1;
+    if (keepFocus && document.activeElement && document.activeElement.classList.contains('code-editor')) {
+        const activeIdx = blockRefs.findIndex((r) => r.textarea === document.activeElement);
+        if (activeIdx !== -1) {
+            const offsetBefore = currentParts.slice(0, activeIdx).join('').length;
+            const globalCaret = offsetBefore + document.activeElement.selectionStart;
+            let acc = 0;
+            for (let i = 0; i < chunks.length; i++) {
+                if (globalCaret <= acc + chunks[i].length || i === chunks.length - 1) {
+                    focusIndex = i;
+                    caretPos = globalCaret - acc;
+                    break;
+                }
+                acc += chunks[i].length;
+            }
+        }
+    }
+
+    renderEditorBlocks(chunks, { focusIndex, caretPos });
+    if (chunks.length > 1) {
+        elements.editorModeLabel.textContent = `Split into ${chunks.length} parts`;
+    } else if (elements.editorModeLabel.textContent.startsWith('Split into ')) {
+        elements.editorModeLabel.textContent = 'New snippet';
+    }
+    await updateSizeMeter();
+}
+
 /* ------------------------------- Helpers -------------------------------- */
 
 function generateId(length = ID_LENGTH) {
@@ -343,6 +665,14 @@ function generateId(length = ID_LENGTH) {
         id += ID_ALPHABET[bytes[i] % ID_ALPHABET.length];
     }
     return id;
+}
+
+function generateUniqueIds(count) {
+    const set = new Set();
+    while (set.size < count) {
+        set.add(generateId());
+    }
+    return Array.from(set);
 }
 
 function buildPasteUrl(id) {
@@ -409,48 +739,108 @@ function showToast(message, type = 'info') {
 
 /* ------------------------------ Size Meter ------------------------------ */
 
-async function updateSizeMeter() {
+async function updateSizeMeter({ autoSplitSingle = false } = {}) {
     const seq = ++meterSeq;
     const name = elements.nameInput.value;
-    const content = elements.contentInput.value;
+    const parts = getParts();
+    const fullText = parts.join('');
 
-    if (!name && !content) {
+    if (!name && !fullText) {
         elements.meterFill.style.width = '0%';
         elements.meterFill.className = 'meter-fill';
         elements.sizeLabel.textContent = `0 / ${MAX_VALUE_LENGTH}`;
         elements.sizeLabel.parentElement.classList.remove('danger');
         elements.compressionLabel.hidden = true;
+        elements.resplitBtn.hidden = true;
         elements.saveBtn.disabled = false;
         return;
     }
 
     try {
-        const payload = serializePaste(name, content);
-        const { encoded, rawLength, compressed } = await encodeText(payload);
+        if (parts.length === 1) {
+            const payload = serializePaste(name, fullText);
+            const { encoded, rawLength, compressed } = await encodeText(payload);
+            if (seq !== meterSeq) return;
+
+            if (autoSplitSingle && encoded.length > MAX_VALUE_LENGTH) {
+                await resplitCurrentContent({ keepFocus: true });
+                return;
+            }
+
+            const len = encoded.length;
+            const pct = Math.min(100, (len / MAX_VALUE_LENGTH) * 100);
+            elements.meterFill.style.width = `${pct}%`;
+            elements.meterFill.className = 'meter-fill';
+            elements.sizeLabel.parentElement.classList.remove('danger');
+            elements.resplitBtn.hidden = true;
+
+            if (len > MAX_VALUE_LENGTH) {
+                elements.meterFill.classList.add('warning');
+                elements.resplitBtn.hidden = false;
+            } else if (len > MAX_VALUE_LENGTH * 0.85) {
+                elements.meterFill.classList.add('warning');
+            }
+
+            elements.sizeLabel.textContent = `${len} / ${MAX_VALUE_LENGTH}`;
+            elements.saveBtn.disabled = false;
+
+            if (compressed && rawLength > 0) {
+                const savedPct = Math.round((1 - len / rawLength) * 100);
+                elements.compressionLabel.textContent = savedPct > 0 ? `-${savedPct}%` : 'deflate';
+                elements.compressionLabel.hidden = false;
+            } else {
+                elements.compressionLabel.hidden = true;
+            }
+            return;
+        }
+
+        // Multi-part measurement
+        let totalEncoded = 0;
+        let totalRaw = 0;
+        let anyOverflow = false;
+        const maxCapacity = parts.length * MAX_VALUE_LENGTH;
+
+        const results = await Promise.all(
+            parts.map((chunk, idx) => {
+                const nextId = idx < parts.length - 1 ? DUMMY_NEXT_ID : '';
+                return encodeText(serializeMultiPart(idx, nextId, name, chunk));
+            })
+        );
         if (seq !== meterSeq) return;
 
-        const len = encoded.length;
-        const pct = Math.min(100, (len / MAX_VALUE_LENGTH) * 100);
+        results.forEach(({ encoded, rawLength }, idx) => {
+            const len = encoded.length;
+            totalEncoded += len;
+            totalRaw += rawLength;
 
+            const badge = blockRefs[idx]?.sizeBadge;
+            if (badge) {
+                badge.textContent = `${len} / ${MAX_VALUE_LENGTH}`;
+                badge.className = 'part-size-badge';
+                if (len > MAX_VALUE_LENGTH) {
+                    badge.classList.add('danger');
+                    anyOverflow = true;
+                } else if (len > MAX_VALUE_LENGTH * 0.85) {
+                    badge.classList.add('warning');
+                }
+            }
+        });
+
+        const pct = Math.min(100, (totalEncoded / maxCapacity) * 100);
         elements.meterFill.style.width = `${pct}%`;
         elements.meterFill.className = 'meter-fill';
         elements.sizeLabel.parentElement.classList.remove('danger');
 
-        if (len > MAX_VALUE_LENGTH) {
-            elements.meterFill.classList.add('danger');
-            elements.sizeLabel.parentElement.classList.add('danger');
-            elements.saveBtn.disabled = true;
-        } else {
-            if (len > MAX_VALUE_LENGTH * 0.85) {
-                elements.meterFill.classList.add('warning');
-            }
-            elements.saveBtn.disabled = false;
+        if (anyOverflow) {
+            elements.meterFill.classList.add('warning');
         }
 
-        elements.sizeLabel.textContent = `${len} / ${MAX_VALUE_LENGTH}`;
+        elements.resplitBtn.hidden = !anyOverflow;
+        elements.sizeLabel.textContent = `${parts.length} parts • ${totalEncoded} / ${maxCapacity}`;
+        elements.saveBtn.disabled = false;
 
-        if (compressed && rawLength > 0) {
-            const savedPct = Math.round((1 - len / rawLength) * 100);
+        if (totalRaw > 0) {
+            const savedPct = Math.round((1 - totalEncoded / totalRaw) * 100);
             elements.compressionLabel.textContent = savedPct > 0 ? `-${savedPct}%` : 'deflate';
             elements.compressionLabel.hidden = false;
         } else {
@@ -679,19 +1069,50 @@ function renderHistory(historyKey) {
 async function loadPaste(id) {
     elements.editorModeLabel.textContent = `Loading ${id}...`;
     try {
-        const raw = await getValue(id);
-        if (!raw || raw === "''") {
+        const firstRaw = await getValue(id);
+        if (!firstRaw || firstRaw === "''") {
             showToast(`Paste "${id}" was not found.`, 'error');
             elements.editorModeLabel.textContent = 'New snippet';
             return;
         }
-        const decoded = await decodeText(raw);
-        const { name, content } = parsePaste(decoded);
+
+        const firstDecoded = await decodeText(firstRaw);
+        const firstPart = parseStoredPayload(firstDecoded);
+
+        if (!firstPart.isMultiPart) {
+            const { name, content } = parsePaste(firstPart.rest);
+            elements.nameInput.value = name;
+            renderEditorBlocks([content]);
+            elements.editorModeLabel.textContent = `Viewing /${id}`;
+            showResultBar(id);
+            await updateSizeMeter();
+            return;
+        }
+
+        // Multi-part linked list
+        const { name, content: firstChunk } = parsePaste(firstPart.rest);
+        const parts = [firstChunk];
+        const seen = new Set([id]);
+        let nextId = firstPart.nextId;
+
+        while (nextId && !seen.has(nextId)) {
+            seen.add(nextId);
+            elements.editorModeLabel.textContent = `Loading ${id} (part ${parts.length + 1})...`;
+            const partRaw = await getValue(nextId);
+            if (!partRaw || partRaw === "''") {
+                showToast(`Missing part "${nextId}" of paste "${id}".`, 'error');
+                break;
+            }
+            const partDecoded = await decodeText(partRaw);
+            const parsed = parseStoredPayload(partDecoded);
+            parts.push(parsed.rest);
+            nextId = parsed.nextId;
+        }
+
         elements.nameInput.value = name;
-        elements.contentInput.value = content;
-        elements.editorModeLabel.textContent = `Viewing /${id}`;
+        renderEditorBlocks(parts);
+        elements.editorModeLabel.textContent = `Viewing /${id} (${parts.length} parts)`;
         showResultBar(id);
-        updateHighlight();
         await updateSizeMeter();
     } catch (err) {
         console.error('loadPaste error:', err);
@@ -704,12 +1125,12 @@ async function handleSave(e) {
     if (e) e.preventDefault();
 
     const name = elements.nameInput.value.trim();
-    const content = elements.contentInput.value;
+    const content = getFullContent();
     const historyKey = elements.historyKeyInput.value.trim();
 
     if (!content.trim()) {
         showToast('Please enter some content before saving.', 'error');
-        elements.contentInput.focus();
+        blockRefs[0]?.textarea.focus();
         return;
     }
 
@@ -717,26 +1138,58 @@ async function handleSave(e) {
     elements.saveBtn.textContent = 'Saving...';
 
     try {
-        const payload = serializePaste(name, content);
-        const { encoded } = await encodeText(payload);
+        const singleEncoded = await encodeText(serializePaste(name, content));
 
-        if (encoded.length > MAX_VALUE_LENGTH) {
-            throw new Error(`Compressed content exceeds limit (${encoded.length} / ${MAX_VALUE_LENGTH}).`);
+        let rootId;
+        let savedParts;
+
+        if (singleEncoded.encoded.length <= MAX_VALUE_LENGTH) {
+            rootId = generateId();
+            await updateValue(rootId, singleEncoded.encoded);
+            savedParts = [content];
+        } else {
+            savedParts = await splitTextIntoChunks(name, content);
+            const ids = generateUniqueIds(savedParts.length);
+            rootId = ids[0];
+
+            const encodedParts = await Promise.all(
+                savedParts.map((chunk, idx) => {
+                    const nextId = idx < savedParts.length - 1 ? ids[idx + 1] : '';
+                    return encodeText(serializeMultiPart(idx, nextId, name, chunk));
+                })
+            );
+
+            for (let i = 0; i < encodedParts.length; i++) {
+                if (encodedParts[i].encoded.length > MAX_VALUE_LENGTH) {
+                    throw new Error(`Part ${i + 1} exceeds ${MAX_VALUE_LENGTH} chars.`);
+                }
+            }
+
+            await Promise.all(
+                encodedParts.map((item, idx) => updateValue(ids[idx], item.encoded))
+            );
         }
 
-        const id = generateId();
-        await updateValue(id, encoded);
+        renderEditorBlocks(savedParts);
+        setUrlForPaste(rootId);
+        showResultBar(rootId);
+        elements.editorModeLabel.textContent =
+            savedParts.length > 1
+                ? `Saved /${rootId} (${savedParts.length} parts)`
+                : `Saved /${rootId}`;
 
-        setUrlForPaste(id);
-        showResultBar(id);
-        elements.editorModeLabel.textContent = `Saved /${id}`;
-        addToLocalHistory(id, name);
+        addToLocalHistory(rootId, name);
         renderHistory(historyKey);
-        showToast(`Saved paste /${id}`, 'success');
+        showToast(
+            savedParts.length > 1
+                ? `Saved paste /${rootId} in ${savedParts.length} parts`
+                : `Saved paste /${rootId}`,
+            'success'
+        );
 
         if (historyKey) {
             try {
-                await addToHistory(historyKey, id, name);
+                await addToHistory(historyKey, rootId, name);
             } catch (histErr) {
                 showToast(`Paste saved, but remote history failed: ${histErr.message}`, 'error');
             }
@@ -752,14 +1205,12 @@ async function handleSave(e) {
 
 function resetEditor() {
     elements.nameInput.value = '';
-    elements.contentInput.value = '';
     elements.languageSelect.value = 'auto';
     elements.editorModeLabel.textContent = 'New snippet';
     hideResultBar();
     setUrlForPaste('');
-    updateHighlight();
+    renderEditorBlocks([''], { focusIndex: 0 });
     updateSizeMeter();
-    elements.contentInput.focus();
 }
 
 /* ----------------------------- Event Wiring ----------------------------- */
@@ -768,33 +1219,14 @@ elements.themeToggleBtn.addEventListener('click', toggleTheme);
 elements.form.addEventListener('submit', handleSave);
 
 elements.nameInput.addEventListener('input', () => {
-    updateHighlight();
+    updateAllHighlights();
     updateSizeMeter();
 });
 
-elements.contentInput.addEventListener('input', () => {
-    updateHighlight();
-    updateSizeMeter();
-});
+elements.languageSelect.addEventListener('change', updateAllHighlights);
 
-elements.contentInput.addEventListener('scroll', syncHighlightScroll);
-elements.languageSelect.addEventListener('change', updateHighlight);
-
-elements.contentInput.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSave();
-        return;
-    }
-
-    if (e.key === 'Tab') {
-        e.preventDefault();
-        const { selectionStart, selectionEnd, value } = elements.contentInput;
-        elements.contentInput.value = `${value.slice(0, selectionStart)}  ${value.slice(selectionEnd)}`;
-        elements.contentInput.selectionStart = elements.contentInput.selectionEnd = selectionStart + 2;
-        updateHighlight();
-        updateSizeMeter();
-    }
+elements.resplitBtn.addEventListener('click', () => {
+    resplitCurrentContent({ keepFocus: false });
 });
 
 elements.loadHistoryBtn.addEventListener('click', () => loadHistory(elements.historyKeyInput.value));
@@ -809,7 +1241,7 @@ elements.historyKeyInput.addEventListener('keydown', (e) => {
 });
 
 elements.copyCodeBtn.addEventListener('click', () => {
-    copyToClipboard(elements.contentInput.value, 'Code copied to clipboard.');
+    copyToClipboard(getFullContent(), 'Code copied to clipboard.');
 });
 
 elements.copyUrlBtn.addEventListener('click', () => {
@@ -817,10 +1249,9 @@ elements.copyUrlBtn.addEventListener('click', () => {
 });
 
 elements.clearBtn.addEventListener('click', () => {
-    elements.contentInput.value = '';
-    updateHighlight();
+    renderEditorBlocks([''], { focusIndex: 0 });
+    elements.editorModeLabel.textContent = 'New snippet';
     updateSizeMeter();
-    elements.contentInput.focus();
 });
 
 elements.newPasteBtn.addEventListener('click', resetEditor);
@@ -831,7 +1262,7 @@ document.getElementById('brand-link').addEventListener('click', (e) => {
 });
 
 // Re-run highlight once deferred highlight.js finishes loading
-window.addEventListener('load', updateHighlight);
+window.addEventListener('load', updateAllHighlights);
 
 /* --------------------------------- Init --------------------------------- */
 
@@ -839,6 +1270,7 @@ window.addEventListener('load', updateHighlight);
     const savedTheme = localStorage.getItem(THEME_STORAGE_KEY) || 'dark';
     applyTheme(savedTheme);
 
+    renderEditorBlocks(['']);
     renderHistory('');
 
     const savedHistoryKey = localStorage.getItem(HISTORY_STORAGE_KEY) || '';

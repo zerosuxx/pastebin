@@ -117,24 +117,13 @@
                                     <option value="php">PHP</option>
                                 </select>
                                 <span id="detected-lang-badge" class="lang-badge" hidden></span>
+                                <button type="button" class="btn-link" id="resplit-btn" hidden>Re-split</button>
                                 <button type="button" class="btn-link" id="copy-code-btn">Copy</button>
                                 <button type="button" class="btn-link" id="clear-btn">Clear</button>
                             </div>
                         </div>
 
-                        <div class="code-container">
-                            <pre class="code-highlight" id="code-highlight" aria-hidden="true"><code id="code-highlight-inner"></code></pre>
-                            <textarea
-                                id="paste-content"
-                                class="code-editor"
-                                placeholder="Paste your code or text here... (Ctrl/Cmd + S to save)"
-                                spellcheck="false"
-                                autocapitalize="off"
-                                autocomplete="off"
-                                autocorrect="off"
-                                required
-                            ></textarea>
-                        </div>
+                        <div id="editor-blocks" class="editor-blocks"></div>
                     </div>
 
                     <div class="meter-row">
