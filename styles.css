@@ -1086,6 +1086,28 @@ body {
     background: transparent;
 }
 
+.view-modal-label-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.view-modal-raw-pre {
+    width: 100%;
+    max-height: 140px;
+    overflow: auto;
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
 .modal-actions-row {
     justify-content: flex-end;
     gap: 0.5rem;

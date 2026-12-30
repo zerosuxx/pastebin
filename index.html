@@ -239,7 +239,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.13.0</a>
+                    >v0.14.0</a>
                 </p>
             </div>
         </footer>
@@ -270,12 +270,29 @@
                 <div class="modal-title-group">
                     <h3 id="view-modal-title" class="modal-title">View Paste</h3>
                     <span id="view-modal-meta" class="history-item-id" hidden></span>
+                    <button type="button" id="view-modal-copy" class="history-item-qr" title="Copy code" aria-label="Copy code" disabled>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                        </svg>
+                    </button>
                 </div>
                 <button type="button" id="view-modal-close" class="history-item-remove" aria-label="Close">✕</button>
             </div>
             <pre class="view-modal-pre"><code id="view-modal-code"></code></pre>
+            <div class="field decode-field" id="view-modal-raw-section" hidden>
+                <div class="view-modal-label-row">
+                    <label class="field-label" id="view-modal-raw-label">Encoded Value</label>
+                    <button type="button" id="view-modal-raw-copy" class="history-item-qr" title="Copy encoded value" aria-label="Copy encoded value">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                        </svg>
+                    </button>
+                </div>
+                <pre class="view-modal-raw-pre"><code id="view-modal-raw"></code></pre>
+            </div>
             <div class="modal-actions modal-actions-row">
-                <button type="button" id="view-modal-copy" class="btn btn-secondary btn-sm">Copy</button>
                 <button type="button" id="view-modal-load" class="btn btn-primary btn-sm">Load</button>
             </div>
         </div>

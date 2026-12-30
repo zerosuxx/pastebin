@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-30
+
+### Added
+- Displayed the stored raw encoded value(s) (with part IDs for multi-part pastes) underneath the code preview box in the `View` modal.
+
+### Changed
+- Moved the `View` modal code copy button next to the file title and added a copy icon button next to the `Encoded Value` label.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added

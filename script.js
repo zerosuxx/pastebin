@@ -99,6 +99,10 @@ const elements = {
     viewModalTitle: document.getElementById('view-modal-title'),
     viewModalMeta: document.getElementById('view-modal-meta'),
     viewModalCode: document.getElementById('view-modal-code'),
+    viewModalRawSection: document.getElementById('view-modal-raw-section'),
+    viewModalRawLabel: document.getElementById('view-modal-raw-label'),
+    viewModalRaw: document.getElementById('view-modal-raw'),
+    viewModalRawCopy: document.getElementById('view-modal-raw-copy'),
     viewModalClose: document.getElementById('view-modal-close'),
     viewModalCopy: document.getElementById('view-modal-copy'),
     viewModalLoad: document.getElementById('view-modal-load'),
@@ -1310,6 +1314,8 @@ function closeViewModal() {
     elements.viewModal.hidden = true;
     elements.viewModalCode.textContent = '';
     elements.viewModalCode.className = '';
+    elements.viewModalRawSection.hidden = true;
+    elements.viewModalRaw.textContent = '';
     activeViewPaste = null;
 }
 
@@ -1319,6 +1325,8 @@ async function openViewModal(id, fallbackName = '') {
     elements.viewModalMeta.hidden = false;
     elements.viewModalCode.textContent = 'Loading...';
     elements.viewModalCode.className = '';
+    elements.viewModalRawSection.hidden = true;
+    elements.viewModalRaw.textContent = '';
     elements.viewModalCopy.disabled = true;
     elements.viewModalLoad.disabled = true;
     activeViewPaste = { id, content: '' };
@@ -1338,6 +1346,16 @@ async function openViewModal(id, fallbackName = '') {
         if (paste.parts.length > 1) metaParts.push(`${paste.parts.length} parts`);
         if (formattedDate) metaParts.push(formattedDate);
         elements.viewModalMeta.textContent = metaParts.join(' • ');
+
+        if (paste.rawParts && paste.rawParts.length > 0) {
+            elements.viewModalRawLabel.textContent = paste.rawParts.length > 1
+                ? `Encoded Values (${paste.rawParts.length} parts)`
+                : 'Encoded Value';
+            elements.viewModalRaw.textContent = paste.rawParts.length > 1
+                ? paste.rawParts.map((item, idx) => `Part ${idx + 1} (/${item.id}):\n${item.value}`).join('\n\n')
+                : paste.rawParts[0].value;
+            elements.viewModalRawSection.hidden = false;
+        }
 
         const extLang = detectLanguageFromName(paste.name || fallbackName || '');
         if (typeof window.hljs !== 'undefined' && fullContent) {
@@ -1909,10 +1927,11 @@ async function fetchPasteById(id, onProgress) {
     }
 
     const firstPart = parseStoredPayload(firstDecoded);
+    const rawParts = [{ id, value: firstRaw }];
 
     if (!firstPart.isMultiPart) {
         const { name, ts, content } = parsePaste(firstPart.rest);
-        return { id, name, ts, parts: [content], missingPartId: '', encrypted: Boolean(encContext) };
+        return { id, name, ts, parts: [content], rawParts, missingPartId: '', encrypted: Boolean(encContext) };
     }
 
     const { name, ts, content: firstChunk } = parsePaste(firstPart.rest);
@@ -1930,6 +1949,7 @@ async function fetchPasteById(id, onProgress) {
             missingPartId = nextId;
             break;
         }
+        rawParts.push({ id: nextId, value: partRaw });
         const partDecoded = encContext
             ? await decryptContPart(partRaw, encContext.key, encContext.ivBase, partIdx)
             : await decodeText(partRaw);
@@ -1938,7 +1958,7 @@ async function fetchPasteById(id, onProgress) {
         nextId = parsed.nextId;
     }
 
-    return { id, name, ts, parts, missingPartId, encrypted: Boolean(encContext) };
+    return { id, name, ts, parts, rawParts, missingPartId, encrypted: Boolean(encContext) };
 }
 
 async function loadPaste(id) {
@@ -2183,6 +2203,12 @@ elements.viewModalClose.addEventListener('click', closeViewModal);
 elements.viewModalCopy.addEventListener('click', () => {
     if (activeViewPaste && activeViewPaste.content) {
         copyToClipboard(activeViewPaste.content, 'Code copied to clipboard.');
+    }
+});
+elements.viewModalRawCopy.addEventListener('click', () => {
+    const rawText = elements.viewModalRaw.textContent;
+    if (rawText) {
+        copyToClipboard(rawText, 'Encoded value copied to clipboard.');
     }
 });
 elements.viewModalLoad.addEventListener('click', () => {
