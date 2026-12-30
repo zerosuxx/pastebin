@@ -4,7 +4,7 @@ Minimal, zero-build pastebin web app hosted at **pb.zer0.hu** and backed by [`ke
 
 ## CLI Usage
 
-Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/core.js` via `curl` and follow the fallback chain: **`python3` → `node` (loads shared `core.js`) → pure `sh` + `curl` + `base64`**.
+Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/assets/js/core.js` via `curl` and follow the fallback chain: **`python3` → `node` (loads shared `assets/js/core.js`) → pure `sh` + `curl` + `base64`**.
 
 ### Paste (read)
 
@@ -26,7 +26,7 @@ sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt < note
 ```
 
 - **`python3`:** `deflate-raw` compression, multi-part chunking, history sync, and AES-256-GCM decryption (with `cryptography` package).
-- **`node` (18+):** Reuses `core.js` directly — full parity including built-in AES-256-GCM decryption with zero extra packages.
+- **`node` (18+):** Reuses `assets/js/core.js` directly — full parity including built-in AES-256-GCM decryption with zero extra packages.
 - **`sh` + `curl` + `base64`:** Plain Base64url (`0` prefix) and multi-part chunking when neither Python nor Node is available.
 
 ## Features
@@ -45,11 +45,11 @@ sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt < note
 ## Structure
 
 - `index.html` – App markup
-- `styles.css` – Theme variables, responsive layout, editor & syntax colors
-- `core.js` – Shared compression, encryption, chunking, API client & history helpers (browser + Node.js)
-- `script.js` – UI logic, syntax highlighting, syntax validation, modals & local history
+- `assets/css/styles.css` – Theme variables, responsive layout, editor & syntax colors
+- `assets/js/core.js` – Shared compression, encryption, chunking, API client & history helpers (browser + Node.js)
+- `assets/js/script.js` – UI logic, syntax highlighting, syntax validation, modals & local history
+- `assets/images/favicon.svg` – Brand favicon
 - `copy` – CLI script to save stdin (with multi-part chunking & history sync)
 - `paste` – CLI script to fetch/decrypt pastes to stdout
 - `404.html` – GitHub Pages SPA fallback for `/<id>` routes
-- `favicon.svg` – Brand favicon
 - `CNAME` – Custom domain (`pb.zer0.hu`)

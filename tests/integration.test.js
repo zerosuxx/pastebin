@@ -9,7 +9,7 @@ const path = require('path');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const COPY_SCRIPT = path.join(ROOT_DIR, 'copy');
 const PASTE_SCRIPT = path.join(ROOT_DIR, 'paste');
-const CORE_PATH = path.join(ROOT_DIR, 'core.js');
+const CORE_PATH = path.join(ROOT_DIR, 'assets', 'js', 'core.js');
 const MAX_PATH_LENGTH = 260;
 
 function createMockServer() {
@@ -18,15 +18,15 @@ function createMockServer() {
     const server = http.createServer((req, res) => {
         const reqPath = (req.url || '').split('?')[0];
 
-        if (req.method === 'GET' && reqPath === '/core.js') {
+        if (req.method === 'GET' && reqPath === '/assets/js/core.js') {
             res.writeHead(200, { 'Content-Type': 'application/javascript' });
             res.end(fs.readFileSync(CORE_PATH));
             return;
         }
 
-        if (req.method === 'GET' && reqPath === '/script.js') {
+        if (req.method === 'GET' && reqPath === '/assets/js/script.js') {
             res.writeHead(200, { 'Content-Type': 'application/javascript' });
-            res.end(fs.readFileSync(path.join(ROOT_DIR, 'script.js')));
+            res.end(fs.readFileSync(path.join(ROOT_DIR, 'assets', 'js', 'script.js')));
             return;
         }
 

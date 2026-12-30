@@ -11,12 +11,12 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-APP_KEY=$(curl -fsSL "${BASE_URL}/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 if [ -z "$APP_KEY" ]; then
-    APP_KEY=$(curl -fsSL "${BASE_URL}/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
+    APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 fi
 if [ -z "$APP_KEY" ]; then
-    echo "Error: failed to read APP_KEY from ${BASE_URL}/core.js" >&2
+    echo "Error: failed to read APP_KEY from ${BASE_URL}/assets/js/core.js" >&2
     exit 1
 fi
 
@@ -24,8 +24,8 @@ if ! command -v python3 >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         TMP_DIR=$(mktemp -d)
         trap 'rm -rf "$TMP_DIR"' EXIT
-        if ! curl -fsSL "${BASE_URL}/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then
-            echo "Error: failed to fetch ${BASE_URL}/core.js" >&2
+        if ! curl -fsSL "${BASE_URL}/assets/js/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then
+            echo "Error: failed to fetch ${BASE_URL}/assets/js/core.js" >&2
             exit 1
         fi
         PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" node -e '

@@ -25,8 +25,8 @@ jobs:
 
       - name: Syntax checks
         run: |
-          node --check core.js
-          node --check script.js
+          node --check assets/js/core.js
+          node --check assets/js/script.js
           sh -n copy
           sh -n paste
 
