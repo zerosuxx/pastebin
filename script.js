@@ -668,6 +668,27 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
 
         actions.appendChild(sizeBadge);
         actions.appendChild(copyPartBtn);
+
+        if (safeParts.length > 1) {
+            const removePartBtn = document.createElement('button');
+            removePartBtn.type = 'button';
+            removePartBtn.className = 'btn-link';
+            removePartBtn.textContent = 'Clear';
+            removePartBtn.title = `Remove Part ${idx + 1} block`;
+            removePartBtn.addEventListener('click', () => {
+                const nextParts = getParts().filter((_, i) => i !== idx);
+                const nextFocus = Math.max(0, idx - 1);
+                renderEditorBlocks(nextParts, { focusIndex: nextFocus });
+                if (nextParts.length > 1) {
+                    elements.editorModeLabel.textContent = `Split into ${nextParts.length} parts`;
+                } else {
+                    elements.editorModeLabel.textContent = 'New snippet';
+                }
+                updateSizeMeter();
+            });
+            actions.appendChild(removePartBtn);
+        }
+
         header.appendChild(title);
         header.appendChild(actions);
 
