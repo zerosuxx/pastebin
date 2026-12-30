@@ -79,7 +79,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     }
     const out = { id: rootId, url: `${BASE_URL}/${rootId}` };
     if (partsCount > 1) out.parts = partsCount;
-    console.log(JSON.stringify(out));
+    console.log(JSON.stringify(out, null, 2));
 })().catch((err) => {
     console.error(`Error: ${err.message}`);
     process.exit(1);
@@ -166,7 +166,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
         if [ -n "$HISTORY_KEY" ]; then
             echo "Warning: history sync requires python3, skipped." >&2
         fi
-        printf '{"id":"%s","url":"%s/%s"}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID"
+        printf '{\n  "id": "%s",\n  "url": "%s/%s"\n}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID"
         exit 0
     fi
 
@@ -227,7 +227,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     if [ -n "$HISTORY_KEY" ]; then
         echo "Warning: history sync requires python3, skipped." >&2
     fi
-    printf '{"id":"%s","url":"%s/%s","parts":%d}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID" "$PART_COUNT"
+    printf '{\n  "id": "%s",\n  "url": "%s/%s",\n  "parts": %d\n}\n' "$ROOT_ID" "${BASE_URL%/}" "$ROOT_ID" "$PART_COUNT"
     exit 0
 fi
 
@@ -525,7 +525,7 @@ def main():
     result = {"id": root_id, "url": f"{BASE_URL}/{root_id}"}
     if parts_count > 1:
         result["parts"] = parts_count
-    print(json.dumps(result))
+    print(json.dumps(result, indent=2))
 
 
 main()

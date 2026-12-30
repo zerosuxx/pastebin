@@ -63,6 +63,7 @@ const elements = {
     resultBar: document.getElementById('result-bar'),
     resultLink: document.getElementById('result-link'),
     qrUrlBtn: document.getElementById('qr-url-btn'),
+    copyIdBtn: document.getElementById('copy-id-btn'),
     copyUrlBtn: document.getElementById('copy-url-btn'),
     skipHistoryCheckbox: document.getElementById('skip-history-checkbox'),
     encryptCheckbox: document.getElementById('encrypt-checkbox'),
@@ -72,6 +73,7 @@ const elements = {
     qrCodeContainer: document.getElementById('qr-code-container'),
     qrModalUrl: document.getElementById('qr-modal-url'),
     qrModalClose: document.getElementById('qr-modal-close'),
+    qrModalCopyId: document.getElementById('qr-modal-copy-id'),
     qrModalCopy: document.getElementById('qr-modal-copy'),
     viewModal: document.getElementById('view-modal'),
     viewModalTitle: document.getElementById('view-modal-title'),
@@ -81,6 +83,7 @@ const elements = {
     viewModalRawLabel: document.getElementById('view-modal-raw-label'),
     viewModalRaw: document.getElementById('view-modal-raw'),
     viewModalRawCopy: document.getElementById('view-modal-raw-copy'),
+    viewModalCopyId: document.getElementById('view-modal-copy-id'),
     viewModalClose: document.getElementById('view-modal-close'),
     viewModalCopy: document.getElementById('view-modal-copy'),
     viewModalLoad: document.getElementById('view-modal-load'),
@@ -613,6 +616,7 @@ function setUrlForPaste(id) {
 }
 
 function showResultBar(id) {
+    activeResultId = id;
     const url = buildPasteUrl(id);
     elements.resultLink.href = url;
     elements.resultLink.textContent = url;
@@ -620,6 +624,7 @@ function showResultBar(id) {
 }
 
 function hideResultBar() {
+    activeResultId = '';
     elements.resultBar.hidden = true;
 }
 
@@ -637,8 +642,11 @@ const VIEW_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height
 const LOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
 const TRASH_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
 const DB_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>`;
+const HASH_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"></line><line x1="4" y1="15" x2="20" y2="15"></line><line x1="10" y1="3" x2="8" y2="21"></line><line x1="16" y1="3" x2="14" y2="21"></line></svg>`;
 
 let activeQrUrl = '';
+let activeQrId = '';
+let activeResultId = '';
 let activeViewPaste = null;
 let activeDecodedText = '';
 let savedSnapshot = '\x00';
@@ -661,7 +669,7 @@ function confirmDiscardUnsaved() {
     return window.confirm('You have unsaved changes. Discard them and continue?');
 }
 
-function openQrModal(url, label = '') {
+function openQrModal(url, label = '', id = '') {
     if (!url) return;
     if (typeof window.qrcode !== 'function') {
         showToast('QR generator is still loading, please try again.', 'error');
@@ -676,6 +684,8 @@ function openQrModal(url, label = '') {
         elements.qrModalTitle.textContent = label ? `QR: ${label}` : 'QR Code';
         elements.qrModalUrl.textContent = url;
         activeQrUrl = url;
+        activeQrId = id;
+        elements.qrModalCopyId.hidden = !id;
         elements.qrModal.hidden = false;
     } catch (err) {
         console.error('QR generation error:', err);
@@ -804,6 +814,7 @@ async function updateDecodeOutput() {
 function closeQrModal() {
     elements.qrModal.hidden = true;
     activeQrUrl = '';
+    activeQrId = '';
 }
 
 function closeViewModal() {
@@ -1291,6 +1302,16 @@ function renderHistory(historyKey) {
             loadPaste(id);
         });
 
+        const copyIdItemBtn = document.createElement('button');
+        copyIdItemBtn.type = 'button';
+        copyIdItemBtn.className = 'history-item-qr';
+        copyIdItemBtn.innerHTML = HASH_ICON_SVG;
+        copyIdItemBtn.title = `Copy ID (${id})`;
+        copyIdItemBtn.setAttribute('aria-label', `Copy ID ${id}`);
+        copyIdItemBtn.addEventListener('click', () => {
+            copyToClipboard(id, `ID copied: ${id}`);
+        });
+
         const qrBtn = document.createElement('button');
         qrBtn.type = 'button';
         qrBtn.className = 'history-item-qr';
@@ -1298,7 +1319,7 @@ function renderHistory(historyKey) {
         qrBtn.setAttribute('aria-label', `Show QR code for ${id}`);
         qrBtn.innerHTML = QR_ICON_SVG;
         qrBtn.addEventListener('click', () => {
-            openQrModal(buildPasteUrl(id), name || id);
+            openQrModal(buildPasteUrl(id), name || id, id);
         });
 
         const apiUrlBtn = document.createElement('button');
@@ -1329,6 +1350,7 @@ function renderHistory(historyKey) {
         actionsWrap.appendChild(sourceBadge);
         actionsWrap.appendChild(viewBtn);
         actionsWrap.appendChild(loadBtn);
+        actionsWrap.appendChild(copyIdItemBtn);
         actionsWrap.appendChild(qrBtn);
         actionsWrap.appendChild(apiUrlBtn);
         actionsWrap.appendChild(deleteRemoteBtn);
@@ -1619,8 +1641,14 @@ elements.copyCodeBtn.addEventListener('click', () => {
 });
 
 elements.qrUrlBtn.addEventListener('click', () => {
-    const label = elements.nameInput.value.trim() || getPasteIdFromUrl();
-    openQrModal(elements.resultLink.href, label);
+    const id = activeResultId || getPasteIdFromUrl();
+    const label = elements.nameInput.value.trim() || id;
+    openQrModal(elements.resultLink.href, label, id);
+});
+
+elements.copyIdBtn.addEventListener('click', () => {
+    const id = activeResultId || getPasteIdFromUrl();
+    if (id) copyToClipboard(id, `ID copied: ${id}`);
 });
 
 elements.copyUrlBtn.addEventListener('click', () => {
@@ -1628,6 +1656,11 @@ elements.copyUrlBtn.addEventListener('click', () => {
 });
 
 elements.qrModalClose.addEventListener('click', closeQrModal);
+elements.qrModalCopyId.addEventListener('click', () => {
+    if (activeQrId) {
+        copyToClipboard(activeQrId, `ID copied: ${activeQrId}`);
+    }
+});
 elements.qrModalCopy.addEventListener('click', () => {
     if (activeQrUrl) {
         copyToClipboard(activeQrUrl, 'Link copied to clipboard.');
@@ -1639,6 +1672,11 @@ elements.qrModal.addEventListener('click', (e) => {
     }
 });
 elements.viewModalClose.addEventListener('click', closeViewModal);
+elements.viewModalCopyId.addEventListener('click', () => {
+    if (activeViewPaste && activeViewPaste.id) {
+        copyToClipboard(activeViewPaste.id, `ID copied: ${activeViewPaste.id}`);
+    }
+});
 elements.viewModalCopy.addEventListener('click', () => {
     if (activeViewPaste && activeViewPaste.content) {
         copyToClipboard(activeViewPaste.content, 'Code copied to clipboard.');

@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-30
+
+### Added
+- `Copy ID` (`#` hash icon) button in the result bar, history items, `View` modal, and `QR` modal.
+
+### Changed
+- Moved the GitHub icon button in the header after the theme switcher.
+- Pretty-printed JSON output (2-space indent) consistently across all 3 `copy` CLI fallbacks (`python3`, `node`, `sh`).
+
 ## [0.18.0] - 2026-12-30
 
 ### Added
