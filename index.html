@@ -79,28 +79,6 @@
                                 autocomplete="off"
                             >
                         </div>
-
-                        <div class="field field-history">
-                            <label for="history-key" class="field-label">History Key</label>
-                            <div class="history-input-group">
-                                <input
-                                    type="text"
-                                    id="history-key"
-                                    class="input"
-                                    placeholder="optional remote sync key"
-                                    maxlength="64"
-                                    autocomplete="off"
-                                >
-                                <button
-                                    type="button"
-                                    id="load-history-btn"
-                                    class="btn btn-secondary"
-                                    title="Load remote history"
-                                >
-                                    Load
-                                </button>
-                            </div>
-                        </div>
                     </div>
 
                     <div class="editor-wrapper">
@@ -194,6 +172,40 @@
                     <h2 class="history-title">History</h2>
                     <span class="history-meta" id="history-meta">local (0)</span>
                 </div>
+                <div class="history-key-row">
+                    <label for="history-key" class="field-label">History Key</label>
+                    <div class="history-input-group">
+                        <input
+                            type="text"
+                            id="history-key"
+                            class="input"
+                            placeholder="optional remote sync key"
+                            maxlength="64"
+                            autocomplete="off"
+                        >
+                        <button
+                            type="button"
+                            id="load-history-btn"
+                            class="btn btn-secondary"
+                            title="Load remote history"
+                        >
+                            Load
+                        </button>
+                        <button
+                            type="button"
+                            id="copy-history-url-btn"
+                            class="icon-btn icon-btn-input"
+                            title="Copy KeyValue API URL"
+                            aria-label="Copy KeyValue API URL"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
                 <div id="history-list" class="history-list">
                     <p class="history-empty">No saved pastes yet.</p>
                 </div>
@@ -209,7 +221,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.8.0</a>
+                    >v0.9.0</a>
                 </p>
             </div>
         </footer>

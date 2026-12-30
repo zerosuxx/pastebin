@@ -60,6 +60,7 @@ const elements = {
     nameInput: document.getElementById('paste-name'),
     historyKeyInput: document.getElementById('history-key'),
     loadHistoryBtn: document.getElementById('load-history-btn'),
+    copyHistoryUrlBtn: document.getElementById('copy-history-url-btn'),
     editorBlocks: document.getElementById('editor-blocks'),
     languageSelect: document.getElementById('language-select'),
     detectedLangBadge: document.getElementById('detected-lang-badge'),
@@ -969,6 +970,7 @@ async function copyToClipboard(text, successMsg) {
 const QR_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="17"></line><line x1="14" y1="21" x2="17" y2="21"></line><line x1="21" y1="21" x2="21" y2="21"></line></svg>`;
 const VIEW_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const LOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
+const TRASH_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
 
 let activeQrUrl = '';
 let activeViewPaste = null;
@@ -1392,6 +1394,67 @@ async function removeFromHistory(id) {
     showToast('Removed from local history.', 'info');
 }
 
+async function collectPastePartIds(rootId) {
+    const ids = [rootId];
+    const seen = new Set([rootId]);
+    let currentId = rootId;
+
+    while (currentId) {
+        const raw = await getValue(currentId);
+        if (!raw || raw === "''") break;
+        const decoded = await decodeText(raw);
+        const parsed = parseStoredPayload(decoded);
+        if (!parsed.isMultiPart || !parsed.nextId || seen.has(parsed.nextId)) break;
+        seen.add(parsed.nextId);
+        ids.push(parsed.nextId);
+        currentId = parsed.nextId;
+    }
+
+    return ids;
+}
+
+async function deletePasteRemote(id, name = '') {
+    const label = name ? `"${name}" (/${id})` : `/${id}`;
+    const ok = window.confirm(`Permanently delete ${label} from remote storage and history?`);
+    if (!ok) return;
+
+    try {
+        const partIds = await collectPastePartIds(id).catch(() => [id]);
+        const results = await Promise.allSettled(
+            partIds.map((partId) => updateValue(partId, "''"))
+        );
+        const failed = results.filter((r) => r.status === 'rejected').length;
+
+        const key = elements.historyKeyInput.value.trim();
+        if (Object.prototype.hasOwnProperty.call(localHistory, id)) {
+            const nextLocal = { ...localHistory };
+            delete nextLocal[id];
+            writeLocalHistory(nextLocal);
+        }
+        if (key && Object.prototype.hasOwnProperty.call(remoteHistory, id)) {
+            const nextRemote = { ...remoteHistory };
+            delete nextRemote[id];
+            await saveHistoryMap(key, nextRemote);
+            remoteHistory = nextRemote;
+        }
+        renderHistory(key);
+
+        if (failed > 0) {
+            showToast(`Removed from history, but ${failed}/${partIds.length} remote parts failed to delete.`, 'error');
+        } else {
+            showToast(
+                partIds.length > 1
+                    ? `Deleted /${id} (${partIds.length} parts) from remote storage.`
+                    : `Deleted /${id} from remote storage.`,
+                'success'
+            );
+        }
+    } catch (err) {
+        console.error('deletePasteRemote error:', err);
+        showToast(`Failed to delete from remote storage: ${err.message}`, 'error');
+    }
+}
+
 function renderHistory(historyKey) {
     elements.historyList.innerHTML = '';
 
@@ -1493,10 +1556,18 @@ function renderHistory(historyKey) {
             openQrModal(buildPasteUrl(id), name || id);
         });
 
+        const deleteRemoteBtn = document.createElement('button');
+        deleteRemoteBtn.type = 'button';
+        deleteRemoteBtn.className = 'history-item-delete';
+        deleteRemoteBtn.innerHTML = TRASH_ICON_SVG;
+        deleteRemoteBtn.title = `Delete /${id} from remote storage`;
+        deleteRemoteBtn.setAttribute('aria-label', `Delete /${id} from remote storage`);
+        deleteRemoteBtn.addEventListener('click', () => deletePasteRemote(id, name || ''));
+
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'history-item-remove';
-        removeBtn.title = 'Remove from history';
+        removeBtn.title = 'Remove from history only';
         removeBtn.textContent = '✕';
         removeBtn.addEventListener('click', () => removeFromHistory(id));
 
@@ -1504,6 +1575,7 @@ function renderHistory(historyKey) {
         actionsWrap.appendChild(viewBtn);
         actionsWrap.appendChild(loadBtn);
         actionsWrap.appendChild(qrBtn);
+        actionsWrap.appendChild(deleteRemoteBtn);
         actionsWrap.appendChild(removeBtn);
 
         row.appendChild(link);
@@ -1721,6 +1793,16 @@ elements.resplitBtn.addEventListener('click', () => {
 });
 
 elements.loadHistoryBtn.addEventListener('click', () => loadHistory(elements.historyKeyInput.value));
+elements.copyHistoryUrlBtn.addEventListener('click', () => {
+    const key = elements.historyKeyInput.value.trim();
+    if (!key) {
+        showToast('Please enter a history key first.', 'error');
+        elements.historyKeyInput.focus();
+        return;
+    }
+    const url = `${API_BASE}/GetValue/${encodeURIComponent(APP_KEY)}/${encodeURIComponent(key)}`;
+    copyToClipboard(url, 'KeyValue API URL copied to clipboard.');
+});
 elements.historyKeyInput.addEventListener('input', () => {
     persistHistoryKey(elements.historyKeyInput.value.trim());
 });
