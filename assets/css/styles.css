@@ -1287,8 +1287,7 @@ body {
 }
 
 .cli-info-box {
-    margin-top: 1.25rem;
-    margin-bottom: 1.25rem;
+    margin: 0;
     padding: 1.1rem 1.25rem;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
