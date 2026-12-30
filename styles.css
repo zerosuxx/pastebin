@@ -1129,6 +1129,14 @@ body {
     white-space: nowrap;
 }
 
+.history-item-date {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--fg-subtle);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .history-source-badge {
     font-family: var(--font-mono);
     font-size: 0.66rem;

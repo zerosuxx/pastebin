@@ -10,7 +10,9 @@ const REDIRECT_ID_KEY = 'pb_redirect_id';
 const ID_LENGTH = 6;
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const DUMMY_NEXT_ID = '000000';
+const DUMMY_TS = '000000';
 const PART_MARKER = '\x1e';
+const TS_MARKER = '\x1f';
 
 const EXTENSION_LANGUAGE_MAP = {
     js: 'javascript',
@@ -495,28 +497,60 @@ async function decodeText(encoded) {
     return textDecoder.decode(base64UrlToBytes(encoded));
 }
 
-function cleanPasteName(name) {
-    return name.replace(/[\r\n]+/g, ' ').trim();
+function nowTs() {
+    return Math.floor(Date.now() / 1000).toString(36);
 }
 
-function serializePaste(name, content) {
-    return `${cleanPasteName(name)}\n${content}`;
+function formatTimestamp(ts36) {
+    if (!ts36 || typeof ts36 !== 'string') return '';
+    const sec = parseInt(ts36, 36);
+    if (!Number.isFinite(sec) || sec <= 0) return '';
+    const d = new Date(sec * 1000);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function cleanPasteName(name) {
+    return name.replace(/[\r\n\x1f]+/g, ' ').trim();
+}
+
+function formatNameHeader(name, ts = '') {
+    const cleanName = cleanPasteName(name);
+    return ts ? `${cleanName}${TS_MARKER}${ts}` : cleanName;
+}
+
+function parseNameHeader(headerLine) {
+    const sepIdx = headerLine.indexOf(TS_MARKER);
+    if (sepIdx === -1) {
+        return { name: headerLine, ts: '' };
+    }
+    return {
+        name: headerLine.slice(0, sepIdx),
+        ts: headerLine.slice(sepIdx + 1),
+    };
+}
+
+function serializePaste(name, content, ts = '') {
+    return `${formatNameHeader(name, ts)}\n${content}`;
 }
 
 function parsePaste(raw) {
     const idx = raw.indexOf('\n');
     if (idx === -1) {
-        return { name: '', content: raw };
+        return { name: '', ts: '', content: raw };
     }
+    const { name, ts } = parseNameHeader(raw.slice(0, idx));
     return {
-        name: raw.slice(0, idx),
+        name,
+        ts,
         content: raw.slice(idx + 1),
     };
 }
 
-function serializeMultiPart(index, nextId, name, chunk) {
+function serializeMultiPart(index, nextId, name, chunk, ts = '') {
     if (index === 0) {
-        return `${PART_MARKER}${nextId}\n${cleanPasteName(name)}\n${chunk}`;
+        return `${PART_MARKER}${nextId}\n${formatNameHeader(name, ts)}\n${chunk}`;
     }
     return `${PART_MARKER}${nextId}\n${chunk}`;
 }
@@ -542,7 +576,7 @@ function parseStoredPayload(raw) {
 /* ------------------------------- Chunking ------------------------------- */
 
 async function chunkFits(index, name, chunk) {
-    const payload = serializeMultiPart(index, DUMMY_NEXT_ID, name, chunk);
+    const payload = serializeMultiPart(index, DUMMY_NEXT_ID, name, chunk, DUMMY_TS);
     const { encoded } = await encodeText(payload);
     return encoded.length <= MAX_VALUE_LENGTH;
 }
@@ -977,9 +1011,11 @@ async function openViewModal(id, fallbackName = '') {
         const fullContent = paste.parts.join('');
         activeViewPaste = { id, name: paste.name, content: fullContent, parts: paste.parts };
         elements.viewModalTitle.textContent = paste.name || fallbackName || id;
-        elements.viewModalMeta.textContent = paste.parts.length > 1
-            ? `/${id} • ${paste.parts.length} parts`
-            : `/${id}`;
+        const formattedDate = formatTimestamp(paste.ts);
+        const metaParts = [`/${id}`];
+        if (paste.parts.length > 1) metaParts.push(`${paste.parts.length} parts`);
+        if (formattedDate) metaParts.push(formattedDate);
+        elements.viewModalMeta.textContent = metaParts.join(' • ');
 
         const extLang = detectLanguageFromName(paste.name || fallbackName || '');
         if (typeof window.hljs !== 'undefined' && fullContent) {
@@ -1041,7 +1077,7 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
 
     try {
         if (parts.length === 1) {
-            const payload = serializePaste(name, fullText);
+            const payload = serializePaste(name, fullText, DUMMY_TS);
             const { encoded, rawLength, compressed } = await encodeText(payload);
             if (seq !== meterSeq) return;
 
@@ -1086,7 +1122,7 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
         const results = await Promise.all(
             parts.map((chunk, idx) => {
                 const nextId = idx < parts.length - 1 ? DUMMY_NEXT_ID : '';
-                return encodeText(serializeMultiPart(idx, nextId, name, chunk));
+                return encodeText(serializeMultiPart(idx, nextId, name, chunk, DUMMY_TS));
             })
         );
         if (seq !== meterSeq) return;
@@ -1136,12 +1172,35 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
 
 /* ------------------------------- History -------------------------------- */
 
+function normalizeHistoryEntry(entry) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        return {
+            name: String(entry.name || 'Untitled'),
+            ts: typeof entry.ts === 'string' ? entry.ts : '',
+        };
+    }
+    return {
+        name: String(entry || 'Untitled'),
+        ts: '',
+    };
+}
+
+function normalizeHistoryMap(rawMap) {
+    const map = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return map;
+    for (const [id, value] of Object.entries(rawMap)) {
+        if (id) {
+            map[id] = normalizeHistoryEntry(value);
+        }
+    }
+    return map;
+}
+
 function readLocalHistory() {
     try {
         const raw = localStorage.getItem(LOCAL_HISTORY_STORAGE_KEY);
         if (!raw) return {};
-        const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        return normalizeHistoryMap(JSON.parse(raw));
     } catch {
         return {};
     }
@@ -1156,8 +1215,11 @@ function writeLocalHistory(map) {
     }
 }
 
-function addToLocalHistory(id, name) {
-    const nextMap = { ...localHistory, [id]: name.trim() || 'Untitled' };
+function addToLocalHistory(id, name, ts = '') {
+    const nextMap = {
+        ...localHistory,
+        [id]: { name: name.trim() || 'Untitled', ts },
+    };
     writeLocalHistory(nextMap);
 }
 
@@ -1175,10 +1237,12 @@ function persistHistoryKey(key) {
 
 function serializeHistoryMap(historyMap) {
     return Object.entries(historyMap)
-        .map(([id, name]) => {
+        .map(([id, value]) => {
+            const entry = normalizeHistoryEntry(value);
             const cleanId = String(id).replace(/[\t\r\n]+/g, '').trim();
-            const cleanName = String(name || 'Untitled').replace(/[\t\r\n]+/g, ' ').trim();
-            return `${cleanId}\t${cleanName}`;
+            const cleanName = entry.name.replace(/[\t\r\n]+/g, ' ').trim() || 'Untitled';
+            const cleanTs = entry.ts.replace(/[\t\r\n]+/g, '').trim();
+            return cleanTs ? `${cleanId}\t${cleanName}\t${cleanTs}` : `${cleanId}\t${cleanName}`;
         })
         .join('\n');
 }
@@ -1189,19 +1253,18 @@ function parseHistoryMap(rawText) {
 
     // Backward compatibility with existing JSON history entries
     if (trimmed.startsWith('{')) {
-        const parsed = JSON.parse(trimmed);
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        return normalizeHistoryMap(JSON.parse(trimmed));
     }
 
     const map = {};
     for (const line of trimmed.split(/\r?\n/)) {
         if (!line) continue;
-        const tabIdx = line.indexOf('\t');
-        if (tabIdx === -1) continue;
-        const id = line.slice(0, tabIdx).trim();
-        const name = line.slice(tabIdx + 1).trim();
+        const parts = line.split('\t');
+        const id = (parts[0] || '').trim();
+        const name = (parts[1] || '').trim();
+        const ts = (parts[2] || '').trim();
         if (id) {
-            map[id] = name || 'Untitled';
+            map[id] = { name: name || 'Untitled', ts };
         }
     }
     return map;
@@ -1253,13 +1316,13 @@ async function loadHistory(historyKey, silent = false) {
     }
 }
 
-async function addToHistory(historyKey, id, name) {
+async function addToHistory(historyKey, id, name, ts = '') {
     const key = historyKey.trim();
     if (!key) return;
 
     persistHistoryKey(key);
     const map = await fetchHistory(key).catch(() => ({}));
-    map[id] = name.trim() || 'Untitled';
+    map[id] = { name: name.trim() || 'Untitled', ts };
     await saveHistoryMap(key, map);
     remoteHistory = map;
     renderHistory(key);
@@ -1310,7 +1373,10 @@ function renderHistory(historyKey) {
         return;
     }
 
-    for (const [id, name] of entries) {
+    for (const [id, rawEntry] of entries) {
+        const entry = normalizeHistoryEntry(rawEntry);
+        const name = entry.name;
+        const formattedDate = formatTimestamp(entry.ts);
         const row = document.createElement('div');
         row.className = 'history-item';
 
@@ -1330,6 +1396,14 @@ function renderHistory(historyKey) {
 
         link.appendChild(idBadge);
         link.appendChild(nameEl);
+
+        if (formattedDate) {
+            const dateEl = document.createElement('span');
+            dateEl.className = 'history-item-date';
+            dateEl.textContent = formattedDate;
+            dateEl.title = `Saved ${formattedDate}`;
+            link.appendChild(dateEl);
+        }
 
         const inLocal = Object.prototype.hasOwnProperty.call(localHistory, id);
         const inRemote = Boolean(historyKey) && Object.prototype.hasOwnProperty.call(remoteHistory, id);
@@ -1415,11 +1489,11 @@ async function fetchPasteById(id, onProgress) {
     const firstPart = parseStoredPayload(firstDecoded);
 
     if (!firstPart.isMultiPart) {
-        const { name, content } = parsePaste(firstPart.rest);
-        return { id, name, parts: [content], missingPartId: '' };
+        const { name, ts, content } = parsePaste(firstPart.rest);
+        return { id, name, ts, parts: [content], missingPartId: '' };
     }
 
-    const { name, content: firstChunk } = parsePaste(firstPart.rest);
+    const { name, ts, content: firstChunk } = parsePaste(firstPart.rest);
     const parts = [firstChunk];
     const seen = new Set([id]);
     let nextId = firstPart.nextId;
@@ -1439,7 +1513,7 @@ async function fetchPasteById(id, onProgress) {
         nextId = parsed.nextId;
     }
 
-    return { id, name, parts, missingPartId };
+    return { id, name, ts, parts, missingPartId };
 }
 
 async function loadPaste(id) {
@@ -1460,9 +1534,13 @@ async function loadPaste(id) {
         elements.nameInput.value = paste.name;
         renderEditorBlocks(paste.parts);
         markEditorSaved();
-        elements.editorModeLabel.textContent = paste.parts.length > 1
+        const formattedDate = formatTimestamp(paste.ts);
+        const viewLabel = paste.parts.length > 1
             ? `Viewing /${id} (${paste.parts.length} parts)`
             : `Viewing /${id}`;
+        elements.editorModeLabel.textContent = formattedDate
+            ? `${viewLabel} • ${formattedDate}`
+            : viewLabel;
         showResultBar(id);
         await updateSizeMeter();
     } catch (err) {
@@ -1489,7 +1567,8 @@ async function handleSave(e) {
     elements.saveBtn.textContent = 'Saving...';
 
     try {
-        const singleEncoded = await encodeText(serializePaste(name, content));
+        const ts = nowTs();
+        const singleEncoded = await encodeText(serializePaste(name, content, ts));
 
         let rootId;
         let savedParts;
@@ -1506,7 +1585,7 @@ async function handleSave(e) {
             const encodedParts = await Promise.all(
                 savedParts.map((chunk, idx) => {
                     const nextId = idx < savedParts.length - 1 ? ids[idx + 1] : '';
-                    return encodeText(serializeMultiPart(idx, nextId, name, chunk));
+                    return encodeText(serializeMultiPart(idx, nextId, name, chunk, ts));
                 })
             );
 
@@ -1525,14 +1604,17 @@ async function handleSave(e) {
         markEditorSaved();
         setUrlForPaste(rootId);
         showResultBar(rootId);
-        elements.editorModeLabel.textContent =
-            savedParts.length > 1
-                ? `Saved /${rootId} (${savedParts.length} parts)`
-                : `Saved /${rootId}`;
+        const formattedDate = formatTimestamp(ts);
+        const savedLabel = savedParts.length > 1
+            ? `Saved /${rootId} (${savedParts.length} parts)`
+            : `Saved /${rootId}`;
+        elements.editorModeLabel.textContent = formattedDate
+            ? `${savedLabel} • ${formattedDate}`
+            : savedLabel;
 
         const skipHistory = elements.skipHistoryCheckbox.checked;
         if (!skipHistory) {
-            addToLocalHistory(rootId, name);
+            addToLocalHistory(rootId, name, ts);
             renderHistory(historyKey);
         }
 
@@ -1543,7 +1625,7 @@ async function handleSave(e) {
 
         if (!skipHistory && historyKey) {
             try {
-                await addToHistory(historyKey, rootId, name);
+                await addToHistory(historyKey, rootId, name, ts);
             } catch (histErr) {
                 showToast(`Paste saved, but remote history failed: ${histErr.message}`, 'error');
             }
