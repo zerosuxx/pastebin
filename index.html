@@ -169,9 +169,15 @@
                             </div>
                         </div>
 
-                        <button type="submit" id="save-btn" class="btn btn-primary">
-                            Save Paste
-                        </button>
+                        <div class="save-controls">
+                            <label class="checkbox-label" title="Do not add this paste to local or remote history">
+                                <input type="checkbox" id="skip-history-checkbox">
+                                <span>Don't save to history</span>
+                            </label>
+                            <button type="submit" id="save-btn" class="btn btn-primary">
+                                Save Paste
+                            </button>
+                        </div>
                     </div>
                 </form>
             </section>
@@ -196,7 +202,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.2.0</a>
+                    >v0.3.0</a>
                 </p>
             </div>
         </footer>

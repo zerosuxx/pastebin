@@ -71,6 +71,7 @@ const elements = {
     resultLink: document.getElementById('result-link'),
     qrUrlBtn: document.getElementById('qr-url-btn'),
     copyUrlBtn: document.getElementById('copy-url-btn'),
+    skipHistoryCheckbox: document.getElementById('skip-history-checkbox'),
     qrModal: document.getElementById('qr-modal'),
     qrModalTitle: document.getElementById('qr-modal-title'),
     qrCodeContainer: document.getElementById('qr-code-container'),
@@ -1400,16 +1401,18 @@ async function handleSave(e) {
                 ? `Saved /${rootId} (${savedParts.length} parts)`
                 : `Saved /${rootId}`;
 
-        addToLocalHistory(rootId, name);
-        renderHistory(historyKey);
-        showToast(
-            savedParts.length > 1
-                ? `Saved paste /${rootId} in ${savedParts.length} parts`
-                : `Saved paste /${rootId}`,
-            'success'
-        );
+        const skipHistory = elements.skipHistoryCheckbox.checked;
+        if (!skipHistory) {
+            addToLocalHistory(rootId, name);
+            renderHistory(historyKey);
+        }
 
-        if (historyKey) {
+        const baseMsg = savedParts.length > 1
+            ? `Saved paste /${rootId} in ${savedParts.length} parts`
+            : `Saved paste /${rootId}`;
+        showToast(skipHistory ? `${baseMsg} (not saved to history)` : baseMsg, 'success');
+
+        if (!skipHistory && historyKey) {
             try {
                 await addToHistory(historyKey, rootId, name);
             } catch (histErr) {
