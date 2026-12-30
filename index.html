@@ -161,6 +161,18 @@
                         </div>
 
                         <div class="save-controls">
+                            <label class="checkbox-label" title="Encrypt this paste client-side with AES-256-GCM">
+                                <input type="checkbox" id="encrypt-checkbox">
+                                <span>Encrypt</span>
+                            </label>
+                            <input
+                                type="password"
+                                id="encrypt-password"
+                                class="input encrypt-password-input"
+                                placeholder="Password..."
+                                autocomplete="new-password"
+                                hidden
+                            >
                             <label class="checkbox-label" title="Do not add this paste to local or remote history">
                                 <input type="checkbox" id="skip-history-checkbox">
                                 <span>Don't save to history</span>
@@ -227,7 +239,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.12.0</a>
+                    >v0.13.0</a>
                 </p>
             </div>
         </footer>
@@ -286,6 +298,16 @@
                     placeholder="Paste raw encoded value (e.g. 1k7MwM... or &quot;1k7MwM...&quot;)"
                     spellcheck="false"
                 ></textarea>
+            </div>
+            <div class="field decode-field" id="decode-password-row" hidden>
+                <label for="decode-password" class="field-label">Password</label>
+                <input
+                    type="password"
+                    id="decode-password"
+                    class="input"
+                    placeholder="Enter password to decrypt..."
+                    autocomplete="off"
+                >
             </div>
             <div class="field decode-field">
                 <label class="field-label">Decoded Output</label>

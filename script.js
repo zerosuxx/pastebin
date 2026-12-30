@@ -16,6 +16,12 @@ const DUMMY_NEXT_ID = 'a9zQ7x';
 const DUMMY_TS = 't8mK3p';
 const PART_MARKER = '\x1e';
 const TS_MARKER = '\x1f';
+const ENC_PREFIX_HEAD = '2';
+const ENC_PREFIX_CONT = '3';
+const ENC_SALT_BYTES = 8;
+const ENC_IV_BYTES = 12;
+const ENC_TAG_BYTES = 16;
+const ENC_PBKDF2_ITERATIONS = 100000;
 
 const EXTENSION_LANGUAGE_MAP = {
     js: 'javascript',
@@ -81,6 +87,8 @@ const elements = {
     qrUrlBtn: document.getElementById('qr-url-btn'),
     copyUrlBtn: document.getElementById('copy-url-btn'),
     skipHistoryCheckbox: document.getElementById('skip-history-checkbox'),
+    encryptCheckbox: document.getElementById('encrypt-checkbox'),
+    encryptPasswordInput: document.getElementById('encrypt-password'),
     qrModal: document.getElementById('qr-modal'),
     qrModalTitle: document.getElementById('qr-modal-title'),
     qrCodeContainer: document.getElementById('qr-code-container'),
@@ -99,6 +107,8 @@ const elements = {
     decodeModalClose: document.getElementById('decode-modal-close'),
     decodeMeta: document.getElementById('decode-meta'),
     decodeInput: document.getElementById('decode-input'),
+    decodePasswordRow: document.getElementById('decode-password-row'),
+    decodePasswordInput: document.getElementById('decode-password'),
     decodeOutput: document.getElementById('decode-output'),
     decodeClearBtn: document.getElementById('decode-clear-btn'),
     decodeCopyBtn: document.getElementById('decode-copy-btn'),
@@ -517,6 +527,143 @@ async function decodeText(encoded) {
     return textDecoder.decode(base64UrlToBytes(encoded));
 }
 
+/* --------------------- Encryption (AES-256-GCM) ------------------------- */
+
+function isEncryptedValue(encoded) {
+    return typeof encoded === 'string' && (encoded[0] === ENC_PREFIX_HEAD || encoded[0] === ENC_PREFIX_CONT);
+}
+
+async function packCompressBytes(text) {
+    const rawBytes = textEncoder.encode(text);
+    const plain = new Uint8Array(1 + rawBytes.length);
+    plain[0] = 0;
+    plain.set(rawBytes, 1);
+
+    if (typeof CompressionStream === 'undefined') {
+        return plain;
+    }
+
+    const compressedBytes = await pipeThroughStream(rawBytes, new CompressionStream('deflate-raw'));
+    if (compressedBytes.length + 1 < plain.length) {
+        const deflated = new Uint8Array(1 + compressedBytes.length);
+        deflated[0] = 1;
+        deflated.set(compressedBytes, 1);
+        return deflated;
+    }
+    return plain;
+}
+
+async function unpackCompressBytes(packed) {
+    if (!packed || packed.length === 0) return '';
+    const flag = packed[0];
+    const body = packed.subarray(1);
+
+    if (flag === 1) {
+        if (typeof DecompressionStream === 'undefined') {
+            throw new Error('This browser does not support DecompressionStream.');
+        }
+        const decompressed = await pipeThroughStream(body, new DecompressionStream('deflate-raw'));
+        return textDecoder.decode(decompressed);
+    }
+    return textDecoder.decode(body);
+}
+
+async function deriveAesKey(password, salt) {
+    const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        textEncoder.encode(password),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+        {
+            name: 'PBKDF2',
+            salt,
+            iterations: ENC_PBKDF2_ITERATIONS,
+            hash: 'SHA-256',
+        },
+        keyMaterial,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+    );
+}
+
+function derivePartIv(ivBase, partIndex) {
+    const iv = new Uint8Array(ivBase);
+    const view = new DataView(iv.buffer, iv.byteOffset, iv.byteLength);
+    const offset = iv.length - 4;
+    view.setUint32(offset, (view.getUint32(offset) ^ partIndex) >>> 0);
+    return iv;
+}
+
+async function encryptPart(text, key, salt, ivBase, partIndex) {
+    const packed = await packCompressBytes(text);
+    const iv = derivePartIv(ivBase, partIndex);
+    const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, packed);
+    const cipherBytes = new Uint8Array(cipherBuf);
+
+    if (partIndex === 0) {
+        const combined = new Uint8Array(salt.length + ivBase.length + cipherBytes.length);
+        combined.set(salt, 0);
+        combined.set(ivBase, salt.length);
+        combined.set(cipherBytes, salt.length + ivBase.length);
+        return `${ENC_PREFIX_HEAD}${bytesToBase64Url(combined)}`;
+    }
+    return `${ENC_PREFIX_CONT}${bytesToBase64Url(cipherBytes)}`;
+}
+
+async function decryptHeadPart(encoded, password) {
+    const combined = base64UrlToBytes(encoded.slice(1));
+    if (combined.length < ENC_SALT_BYTES + ENC_IV_BYTES + ENC_TAG_BYTES + 1) {
+        throw new Error('Encrypted payload is truncated or invalid.');
+    }
+    const salt = combined.subarray(0, ENC_SALT_BYTES);
+    const ivBase = combined.subarray(ENC_SALT_BYTES, ENC_SALT_BYTES + ENC_IV_BYTES);
+    const cipherBytes = combined.subarray(ENC_SALT_BYTES + ENC_IV_BYTES);
+    const key = await deriveAesKey(password, salt);
+
+    let plainBuf;
+    try {
+        plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: derivePartIv(ivBase, 0) }, key, cipherBytes);
+    } catch {
+        throw new Error('Wrong password or corrupted encrypted data.');
+    }
+
+    const text = await unpackCompressBytes(new Uint8Array(plainBuf));
+    return { text, key, salt, ivBase };
+}
+
+async function decryptContPart(encoded, key, ivBase, partIndex) {
+    const cipherBytes = base64UrlToBytes(encoded.slice(1));
+    let plainBuf;
+    try {
+        plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: derivePartIv(ivBase, partIndex) }, key, cipherBytes);
+    } catch {
+        throw new Error('Wrong password or corrupted encrypted part.');
+    }
+    return unpackCompressBytes(new Uint8Array(plainBuf));
+}
+
+async function estimateEncodedLength(text, partIndex, isEncrypted) {
+    if (!isEncrypted) {
+        const { encoded, rawLength, compressed } = await encodeText(text);
+        return { length: encoded.length, rawLength, compressed };
+    }
+    const packed = await packCompressBytes(text);
+    const overhead = partIndex === 0
+        ? ENC_SALT_BYTES + ENC_IV_BYTES + ENC_TAG_BYTES
+        : ENC_TAG_BYTES;
+    const totalBytes = packed.length + overhead;
+    const b64Len = Math.ceil((totalBytes * 4) / 3);
+    return {
+        length: 1 + b64Len,
+        rawLength: textEncoder.encode(text).length,
+        compressed: packed[0] === 1,
+    };
+}
+
 function nowTs() {
     return Math.floor(Date.now() / 1000).toString(36);
 }
@@ -595,10 +742,10 @@ function parseStoredPayload(raw) {
 
 /* ------------------------------- Chunking ------------------------------- */
 
-async function chunkFits(index, name, chunk) {
+async function chunkFits(index, name, chunk, isEncrypted = false) {
     const payload = serializeMultiPart(index, DUMMY_NEXT_ID, name, chunk, DUMMY_TS);
-    const { encoded } = await encodeText(payload);
-    return encoded.length <= CHUNK_TARGET_LENGTH;
+    const { length } = await estimateEncodedLength(payload, index, isEncrypted);
+    return length <= CHUNK_TARGET_LENGTH;
 }
 
 function avoidSurrogateSplit(text, index) {
@@ -617,9 +764,9 @@ function avoidSurrogateSplit(text, index) {
  * multi-part payload fits within MAX_VALUE_LENGTH.
  * Prefers splitting on line boundaries before falling back to character splits.
  */
-async function splitTextIntoChunks(name, fullText) {
-    const single = await encodeText(serializePaste(name, fullText));
-    if (single.encoded.length <= MAX_VALUE_LENGTH) {
+async function splitTextIntoChunks(name, fullText, isEncrypted = elements.encryptCheckbox.checked) {
+    const single = await estimateEncodedLength(serializePaste(name, fullText, DUMMY_TS), 0, isEncrypted);
+    if (single.length <= MAX_VALUE_LENGTH) {
         return [fullText];
     }
 
@@ -631,7 +778,7 @@ async function splitTextIntoChunks(name, fullText) {
     while (lineOffset < lines.length) {
         // Check if all remaining lines fit in this part
         const remainingAll = lines.slice(lineOffset).join('');
-        if (await chunkFits(partIndex, name, remainingAll)) {
+        if (await chunkFits(partIndex, name, remainingAll, isEncrypted)) {
             chunks.push(remainingAll);
             break;
         }
@@ -644,7 +791,7 @@ async function splitTextIntoChunks(name, fullText) {
         while (low <= high) {
             const mid = Math.floor((low + high) / 2);
             const candidate = lines.slice(lineOffset, lineOffset + mid).join('');
-            if (await chunkFits(partIndex, name, candidate)) {
+            if (await chunkFits(partIndex, name, candidate, isEncrypted)) {
                 bestLineCount = mid;
                 low = mid + 1;
             } else {
@@ -670,7 +817,7 @@ async function splitTextIntoChunks(name, fullText) {
             mid = avoidSurrogateSplit(hugeLine, mid);
             if (mid < 1) mid = 1;
             const candidate = hugeLine.slice(0, mid);
-            if (await chunkFits(partIndex, name, candidate)) {
+            if (await chunkFits(partIndex, name, candidate, isEncrypted)) {
                 bestCharCount = mid;
                 charLow = mid + 1;
             } else {
@@ -1051,20 +1198,63 @@ async function updateDecodeOutput() {
     if (!rawInput) {
         elements.decodeMeta.hidden = true;
         elements.decodeMeta.textContent = '';
+        elements.decodePasswordRow.hidden = true;
         elements.decodeOutput.textContent = '';
         elements.decodeCopyBtn.disabled = true;
         activeDecodedText = '';
         return;
     }
 
+    const encrypted = rawInput[0] === ENC_PREFIX_HEAD;
+    const encryptedCont = rawInput[0] === ENC_PREFIX_CONT;
+    elements.decodePasswordRow.hidden = !encrypted;
+
     const mode = rawInput[0] === '1'
         ? 'deflate-raw'
         : rawInput[0] === '0'
             ? 'plain b64url'
-            : 'legacy b64url';
+            : encrypted
+                ? 'AES-256-GCM (head)'
+                : encryptedCont
+                    ? 'AES-256-GCM (continuation)'
+                    : 'legacy b64url';
+
+    if (encryptedCont) {
+        activeDecodedText = '';
+        elements.decodeMeta.textContent = mode;
+        elements.decodeMeta.hidden = false;
+        elements.decodeOutput.textContent = 'Continuation parts require the head part (starts with "2") to derive the salt and IV.';
+        elements.decodeCopyBtn.disabled = true;
+        return;
+    }
+
+    let decoded;
+    try {
+        if (encrypted) {
+            const password = elements.decodePasswordInput.value;
+            if (!password) {
+                activeDecodedText = '';
+                elements.decodeMeta.textContent = `${mode} • password required`;
+                elements.decodeMeta.hidden = false;
+                elements.decodeOutput.textContent = 'Enter the password above to decrypt this value.';
+                elements.decodeCopyBtn.disabled = true;
+                return;
+            }
+            const res = await decryptHeadPart(rawInput, password);
+            decoded = res.text;
+        } else {
+            decoded = await decodeText(rawInput);
+        }
+    } catch (err) {
+        activeDecodedText = '';
+        elements.decodeMeta.textContent = encrypted ? 'Decryption failed' : 'Invalid encoded value';
+        elements.decodeMeta.hidden = false;
+        elements.decodeOutput.textContent = `Decode error: ${err.message}`;
+        elements.decodeCopyBtn.disabled = true;
+        return;
+    }
 
     try {
-        const decoded = await decodeText(rawInput);
         const stored = parseStoredPayload(decoded);
         const meta = [mode, `${rawInput.length} -> ${decoded.length} chars`];
         let outputText = decoded;
@@ -1208,17 +1398,17 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
     }
 
     try {
+        const isEncrypted = elements.encryptCheckbox.checked;
         if (parts.length === 1) {
             const payload = serializePaste(name, fullText, DUMMY_TS);
-            const { encoded, rawLength, compressed } = await encodeText(payload);
+            const { length: len, rawLength, compressed } = await estimateEncodedLength(payload, 0, isEncrypted);
             if (seq !== meterSeq) return;
 
-            if (autoSplitSingle && encoded.length > MAX_VALUE_LENGTH) {
+            if (autoSplitSingle && len > MAX_VALUE_LENGTH) {
                 await resplitCurrentContent({ keepFocus: true });
                 return;
             }
 
-            const len = encoded.length;
             const pct = Math.min(100, (len / MAX_VALUE_LENGTH) * 100);
             elements.meterFill.style.width = `${pct}%`;
             elements.meterFill.className = 'meter-fill';
@@ -1235,7 +1425,10 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
             elements.sizeLabel.textContent = `${len} / ${MAX_VALUE_LENGTH}`;
             elements.saveBtn.disabled = false;
 
-            if (compressed && rawLength > 0) {
+            if (isEncrypted) {
+                elements.compressionLabel.textContent = compressed ? 'AES + deflate' : 'AES';
+                elements.compressionLabel.hidden = false;
+            } else if (compressed && rawLength > 0) {
                 const savedPct = Math.round((1 - len / rawLength) * 100);
                 elements.compressionLabel.textContent = savedPct > 0 ? `-${savedPct}%` : 'deflate';
                 elements.compressionLabel.hidden = false;
@@ -1254,13 +1447,12 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
         const results = await Promise.all(
             parts.map((chunk, idx) => {
                 const nextId = idx < parts.length - 1 ? DUMMY_NEXT_ID : '';
-                return encodeText(serializeMultiPart(idx, nextId, name, chunk, DUMMY_TS));
+                return estimateEncodedLength(serializeMultiPart(idx, nextId, name, chunk, DUMMY_TS), idx, isEncrypted);
             })
         );
         if (seq !== meterSeq) return;
 
-        results.forEach(({ encoded, rawLength }, idx) => {
-            const len = encoded.length;
+        results.forEach(({ length: len, rawLength }, idx) => {
             totalEncoded += len;
             totalRaw += rawLength;
 
@@ -1699,12 +1891,28 @@ async function fetchPasteById(id, onProgress) {
         return null;
     }
 
-    const firstDecoded = await decodeText(firstRaw);
+    let firstDecoded;
+    let encContext = null;
+
+    if (firstRaw[0] === ENC_PREFIX_HEAD) {
+        const password = window.prompt(`Paste /${id} is encrypted. Enter password:`);
+        if (password === null) {
+            throw new Error('Decryption cancelled.');
+        }
+        const decrypted = await decryptHeadPart(firstRaw, password);
+        firstDecoded = decrypted.text;
+        encContext = { key: decrypted.key, ivBase: decrypted.ivBase };
+    } else if (firstRaw[0] === ENC_PREFIX_CONT) {
+        throw new Error('This is a continuation part of an encrypted paste. Open Part 1 instead.');
+    } else {
+        firstDecoded = await decodeText(firstRaw);
+    }
+
     const firstPart = parseStoredPayload(firstDecoded);
 
     if (!firstPart.isMultiPart) {
         const { name, ts, content } = parsePaste(firstPart.rest);
-        return { id, name, ts, parts: [content], missingPartId: '' };
+        return { id, name, ts, parts: [content], missingPartId: '', encrypted: Boolean(encContext) };
     }
 
     const { name, ts, content: firstChunk } = parsePaste(firstPart.rest);
@@ -1715,19 +1923,22 @@ async function fetchPasteById(id, onProgress) {
 
     while (nextId && !seen.has(nextId)) {
         seen.add(nextId);
-        if (onProgress) onProgress(parts.length + 1);
+        const partIdx = parts.length;
+        if (onProgress) onProgress(partIdx + 1);
         const partRaw = await getValue(nextId);
         if (!partRaw || partRaw === "''") {
             missingPartId = nextId;
             break;
         }
-        const partDecoded = await decodeText(partRaw);
+        const partDecoded = encContext
+            ? await decryptContPart(partRaw, encContext.key, encContext.ivBase, partIdx)
+            : await decodeText(partRaw);
         const parsed = parseStoredPayload(partDecoded);
         parts.push(parsed.rest);
         nextId = parsed.nextId;
     }
 
-    return { id, name, ts, parts, missingPartId };
+    return { id, name, ts, parts, missingPartId, encrypted: Boolean(encContext) };
 }
 
 async function loadPaste(id) {
@@ -1770,10 +1981,18 @@ async function handleSave(e) {
     const name = elements.nameInput.value.trim();
     const content = getFullContent();
     const historyKey = elements.historyKeyInput.value.trim();
+    const isEncrypted = elements.encryptCheckbox.checked;
+    const encryptPassword = elements.encryptPasswordInput.value;
 
     if (!content.trim()) {
         showToast('Please enter some content before saving.', 'error');
         blockRefs[0]?.textarea.focus();
+        return;
+    }
+
+    if (isEncrypted && !encryptPassword) {
+        showToast('Please enter a password to encrypt this paste.', 'error');
+        elements.encryptPasswordInput.focus();
         return;
     }
 
@@ -1782,18 +2001,31 @@ async function handleSave(e) {
 
     try {
         const ts = nowTs();
-        const singleEncoded = await encodeText(serializePaste(name, content, ts));
+        let encSalt = null;
+        let encIvBase = null;
+        let encKey = null;
+
+        if (isEncrypted) {
+            encSalt = crypto.getRandomValues(new Uint8Array(ENC_SALT_BYTES));
+            encIvBase = crypto.getRandomValues(new Uint8Array(ENC_IV_BYTES));
+            encKey = await deriveAesKey(encryptPassword, encSalt);
+        }
+
+        const singlePayload = serializePaste(name, content, ts);
+        const singleEncodedStr = isEncrypted
+            ? await encryptPart(singlePayload, encKey, encSalt, encIvBase, 0)
+            : (await encodeText(singlePayload)).encoded;
 
         let rootId;
         let savedParts;
 
-        if (singleEncoded.encoded.length <= MAX_VALUE_LENGTH) {
+        if (singleEncodedStr.length <= MAX_VALUE_LENGTH) {
             rootId = generateId();
-            await updateValue(rootId, singleEncoded.encoded);
+            await updateValue(rootId, singleEncodedStr);
             savedParts = [content];
             renderEditorBlocks(savedParts);
         } else {
-            savedParts = await splitTextIntoChunks(name, content);
+            savedParts = await splitTextIntoChunks(name, content, isEncrypted);
             const ids = generateUniqueIds(savedParts.length);
             rootId = ids[0];
 
@@ -1801,9 +2033,13 @@ async function handleSave(e) {
             blockRefs.forEach((ref) => setPartSaveStatus(ref, 'saving'));
 
             const encodedParts = await Promise.all(
-                savedParts.map((chunk, idx) => {
+                savedParts.map(async (chunk, idx) => {
                     const nextId = idx < savedParts.length - 1 ? ids[idx + 1] : '';
-                    return encodeText(serializeMultiPart(idx, nextId, name, chunk, ts));
+                    const payload = serializeMultiPart(idx, nextId, name, chunk, ts);
+                    const encoded = isEncrypted
+                        ? await encryptPart(payload, encKey, encSalt, encIvBase, idx)
+                        : (await encodeText(payload)).encoded;
+                    return { encoded };
                 })
             );
 
@@ -1966,10 +2202,20 @@ elements.viewModal.addEventListener('click', (e) => {
 elements.decodeModalBtn.addEventListener('click', openDecodeModal);
 elements.decodeModalClose.addEventListener('click', closeDecodeModal);
 elements.decodeInput.addEventListener('input', updateDecodeOutput);
+elements.decodePasswordInput.addEventListener('input', updateDecodeOutput);
 elements.decodeClearBtn.addEventListener('click', () => {
     elements.decodeInput.value = '';
+    elements.decodePasswordInput.value = '';
     updateDecodeOutput();
     elements.decodeInput.focus();
+});
+elements.encryptCheckbox.addEventListener('change', () => {
+    const enabled = elements.encryptCheckbox.checked;
+    elements.encryptPasswordInput.hidden = !enabled;
+    if (enabled) {
+        elements.encryptPasswordInput.focus();
+    }
+    updateSizeMeter();
 });
 elements.decodeCopyBtn.addEventListener('click', () => {
     if (activeDecodedText) {
