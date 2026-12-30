@@ -903,6 +903,25 @@ const LOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height
 
 let activeQrUrl = '';
 let activeViewPaste = null;
+let savedSnapshot = '\x00';
+
+function getEditorSnapshot() {
+    return `${elements.nameInput.value}\x00${getFullContent()}`;
+}
+
+function markEditorSaved() {
+    savedSnapshot = getEditorSnapshot();
+}
+
+function hasUnsavedChanges() {
+    const current = getEditorSnapshot();
+    return current !== '\x00' && current !== savedSnapshot;
+}
+
+function confirmDiscardUnsaved() {
+    if (!hasUnsavedChanges()) return true;
+    return window.confirm('You have unsaved changes. Discard them and continue?');
+}
 
 function openQrModal(url, label = '') {
     if (!url) return;
@@ -1298,11 +1317,8 @@ function renderHistory(historyKey) {
         const link = document.createElement('a');
         link.className = 'history-item-link';
         link.href = `/${id}`;
-        link.addEventListener('click', (e) => {
-            e.preventDefault();
-            setUrlForPaste(id);
-            loadPaste(id);
-        });
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
 
         const idBadge = document.createElement('span');
         idBadge.className = 'history-item-id';
@@ -1353,6 +1369,7 @@ function renderHistory(historyKey) {
         loadBtn.title = `Load /${id} into editor`;
         loadBtn.setAttribute('aria-label', `Load /${id} into editor`);
         loadBtn.addEventListener('click', () => {
+            if (!confirmDiscardUnsaved()) return;
             setUrlForPaste(id);
             loadPaste(id);
         });
@@ -1442,6 +1459,7 @@ async function loadPaste(id) {
 
         elements.nameInput.value = paste.name;
         renderEditorBlocks(paste.parts);
+        markEditorSaved();
         elements.editorModeLabel.textContent = paste.parts.length > 1
             ? `Viewing /${id} (${paste.parts.length} parts)`
             : `Viewing /${id}`;
@@ -1504,6 +1522,7 @@ async function handleSave(e) {
         }
 
         renderEditorBlocks(savedParts);
+        markEditorSaved();
         setUrlForPaste(rootId);
         showResultBar(rootId);
         elements.editorModeLabel.textContent =
@@ -1539,12 +1558,14 @@ async function handleSave(e) {
 }
 
 function resetEditor() {
+    if (!confirmDiscardUnsaved()) return;
     elements.nameInput.value = '';
     elements.languageSelect.value = 'auto';
     elements.editorModeLabel.textContent = 'New snippet';
     hideResultBar();
     setUrlForPaste('');
     renderEditorBlocks([''], { focusIndex: 0 });
+    markEditorSaved();
     updateSizeMeter();
 }
 
@@ -1607,6 +1628,7 @@ elements.viewModalCopy.addEventListener('click', () => {
 });
 elements.viewModalLoad.addEventListener('click', () => {
     if (activeViewPaste && activeViewPaste.id) {
+        if (!confirmDiscardUnsaved()) return;
         const { id } = activeViewPaste;
         closeViewModal();
         setUrlForPaste(id);
@@ -1626,8 +1648,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 elements.clearBtn.addEventListener('click', () => {
+    if (!confirmDiscardUnsaved()) return;
     renderEditorBlocks([''], { focusIndex: 0 });
     elements.editorModeLabel.textContent = 'New snippet';
+    markEditorSaved();
     updateSizeMeter();
 });
 
@@ -1636,6 +1660,13 @@ elements.newPasteBtn.addEventListener('click', resetEditor);
 document.getElementById('brand-link').addEventListener('click', (e) => {
     e.preventDefault();
     resetEditor();
+});
+
+// Warn before closing/reloading tab with unsaved changes
+window.addEventListener('beforeunload', (e) => {
+    if (!hasUnsavedChanges()) return;
+    e.preventDefault();
+    e.returnValue = '';
 });
 
 // Re-run highlight once deferred highlight.js finishes loading

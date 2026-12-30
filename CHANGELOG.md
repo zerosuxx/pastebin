@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- Confirmation prompt when leaving/reloading the page (`beforeunload`) or overwriting/clearing the editor with unsaved changes.
+
+### Changed
+- Clicking a history item now opens `/<id>` in a new tab instead of overwriting the current editor.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
