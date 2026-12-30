@@ -94,6 +94,14 @@ const elements = {
     viewModalClose: document.getElementById('view-modal-close'),
     viewModalCopy: document.getElementById('view-modal-copy'),
     viewModalLoad: document.getElementById('view-modal-load'),
+    decodeModalBtn: document.getElementById('decode-modal-btn'),
+    decodeModal: document.getElementById('decode-modal'),
+    decodeModalClose: document.getElementById('decode-modal-close'),
+    decodeMeta: document.getElementById('decode-meta'),
+    decodeInput: document.getElementById('decode-input'),
+    decodeOutput: document.getElementById('decode-output'),
+    decodeClearBtn: document.getElementById('decode-clear-btn'),
+    decodeCopyBtn: document.getElementById('decode-copy-btn'),
     historyMeta: document.getElementById('history-meta'),
     historyList: document.getElementById('history-list'),
     toastContainer: document.getElementById('toast-container'),
@@ -985,6 +993,7 @@ const DB_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="
 
 let activeQrUrl = '';
 let activeViewPaste = null;
+let activeDecodedText = '';
 let savedSnapshot = '\x00';
 
 function getEditorSnapshot() {
@@ -1024,6 +1033,81 @@ function openQrModal(url, label = '') {
     } catch (err) {
         console.error('QR generation error:', err);
         showToast('Failed to generate QR code.', 'error');
+    }
+}
+
+function openDecodeModal() {
+    elements.decodeModal.hidden = false;
+    elements.decodeInput.focus();
+    updateDecodeOutput();
+}
+
+function closeDecodeModal() {
+    elements.decodeModal.hidden = true;
+}
+
+async function updateDecodeOutput() {
+    const rawInput = unwrapApiString(elements.decodeInput.value.trim());
+    if (!rawInput) {
+        elements.decodeMeta.hidden = true;
+        elements.decodeMeta.textContent = '';
+        elements.decodeOutput.textContent = '';
+        elements.decodeCopyBtn.disabled = true;
+        activeDecodedText = '';
+        return;
+    }
+
+    const mode = rawInput[0] === '1'
+        ? 'deflate-raw'
+        : rawInput[0] === '0'
+            ? 'plain b64url'
+            : 'legacy b64url';
+
+    try {
+        const decoded = await decodeText(rawInput);
+        const stored = parseStoredPayload(decoded);
+        const meta = [mode, `${rawInput.length} -> ${decoded.length} chars`];
+        let outputText = decoded;
+
+        if (stored.isMultiPart) {
+            meta.push(stored.nextId ? `multi-part (next: /${stored.nextId})` : 'multi-part (last)');
+            outputText = stored.rest;
+        }
+
+        const firstLineIdx = outputText.indexOf('\n');
+        const firstLine = firstLineIdx === -1 ? outputText : outputText.slice(0, firstLineIdx);
+        if (firstLine.includes(TS_MARKER)) {
+            const { name, ts } = parseNameHeader(firstLine);
+            const formattedDate = formatTimestamp(ts);
+            if (formattedDate) meta.push(formattedDate);
+            const body = firstLineIdx === -1 ? '' : outputText.slice(firstLineIdx + 1);
+            outputText = `Name: ${name || 'Untitled'}\nSaved: ${formattedDate || ts}\n---\n${body}`;
+        } else if (decoded.includes('\t')) {
+            const lines = decoded.split(/\r?\n/).filter(Boolean);
+            const isTsvHistory = lines.every((l) => l.split('\t').length >= 2);
+            if (isTsvHistory) {
+                meta.push(`TSV history (${lines.length})`);
+                outputText = lines
+                    .map((line) => {
+                        const [id = '', name = '', ts = ''] = line.split('\t');
+                        const dt = formatTimestamp(ts);
+                        return dt ? `${id}\t${name}\t${dt}` : `${id}\t${name}`;
+                    })
+                    .join('\n');
+            }
+        }
+
+        activeDecodedText = outputText;
+        elements.decodeMeta.textContent = meta.join(' • ');
+        elements.decodeMeta.hidden = false;
+        elements.decodeOutput.textContent = outputText;
+        elements.decodeCopyBtn.disabled = false;
+    } catch (err) {
+        activeDecodedText = '';
+        elements.decodeMeta.textContent = 'Invalid encoded value';
+        elements.decodeMeta.hidden = false;
+        elements.decodeOutput.textContent = `Decode error: ${err.message}`;
+        elements.decodeCopyBtn.disabled = true;
     }
 }
 
@@ -1879,10 +1963,29 @@ elements.viewModal.addEventListener('click', (e) => {
         closeViewModal();
     }
 });
+elements.decodeModalBtn.addEventListener('click', openDecodeModal);
+elements.decodeModalClose.addEventListener('click', closeDecodeModal);
+elements.decodeInput.addEventListener('input', updateDecodeOutput);
+elements.decodeClearBtn.addEventListener('click', () => {
+    elements.decodeInput.value = '';
+    updateDecodeOutput();
+    elements.decodeInput.focus();
+});
+elements.decodeCopyBtn.addEventListener('click', () => {
+    if (activeDecodedText) {
+        copyToClipboard(activeDecodedText, 'Decoded output copied to clipboard.');
+    }
+});
+elements.decodeModal.addEventListener('click', (e) => {
+    if (e.target === elements.decodeModal) {
+        closeDecodeModal();
+    }
+});
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         if (!elements.qrModal.hidden) closeQrModal();
         if (!elements.viewModal.hidden) closeViewModal();
+        if (!elements.decodeModal.hidden) closeDecodeModal();
     }
 });
 

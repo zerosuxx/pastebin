@@ -29,6 +29,12 @@
                 </a>
 
                 <div class="header-actions">
+                    <button type="button" class="icon-btn" id="decode-modal-btn" title="Decode stored value" aria-label="Decode stored value">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+                        </svg>
+                    </button>
                     <a
                         href="https://github.com/zerosuxx/pastebin"
                         target="_blank"
@@ -221,7 +227,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.11.1</a>
+                    >v0.12.0</a>
                 </p>
             </div>
         </footer>
@@ -259,6 +265,35 @@
             <div class="modal-actions modal-actions-row">
                 <button type="button" id="view-modal-copy" class="btn btn-secondary btn-sm">Copy</button>
                 <button type="button" id="view-modal-load" class="btn btn-primary btn-sm">Load</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="decode-modal" class="modal-backdrop" hidden>
+        <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="decode-modal-title">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="decode-modal-title" class="modal-title">Decode Value</h3>
+                    <span id="decode-meta" class="history-item-id" hidden></span>
+                </div>
+                <button type="button" id="decode-modal-close" class="history-item-remove" aria-label="Close">✕</button>
+            </div>
+            <div class="field decode-field">
+                <label for="decode-input" class="field-label">Encoded Value</label>
+                <textarea
+                    id="decode-input"
+                    class="decode-textarea"
+                    placeholder="Paste raw encoded value (e.g. 1k7MwM... or &quot;1k7MwM...&quot;)"
+                    spellcheck="false"
+                ></textarea>
+            </div>
+            <div class="field decode-field">
+                <label class="field-label">Decoded Output</label>
+                <pre class="view-modal-pre decode-output-pre"><code id="decode-output"></code></pre>
+            </div>
+            <div class="modal-actions modal-actions-row">
+                <button type="button" id="decode-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
+                <button type="button" id="decode-copy-btn" class="btn btn-primary btn-sm" disabled>Copy</button>
             </div>
         </div>
     </div>

@@ -1089,6 +1089,37 @@ body {
     min-width: 90px;
 }
 
+.decode-field {
+    width: 100%;
+}
+
+.decode-textarea {
+    width: 100%;
+    min-height: 92px;
+    max-height: 180px;
+    resize: vertical;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--editor-bg);
+    color: var(--editor-fg);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    outline: none;
+    word-break: break-all;
+}
+
+.decode-textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.decode-output-pre {
+    min-height: 120px;
+    max-height: 36vh;
+}
+
 .result-link:hover {
     text-decoration: underline;
 }

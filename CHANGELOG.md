@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-30
+
+### Added
+- `Decode Value` icon button in the header that opens a modal to live-decode stored `keyvalue.immanuel.co` payloads (single pastes, multi-part parts, and TSV history with formatted timestamps).
+
 ## [0.11.1] - 2026-12-30
 
 ### Changed
