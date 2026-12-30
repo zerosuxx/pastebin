@@ -4,7 +4,7 @@ Minimal, zero-build pastebin web app hosted at **pb.zer0.hu** and backed by [`ke
 
 ## CLI Usage
 
-Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/assets/js/core.js` via `curl` and follow the fallback chain: **`python3` → `node` (loads shared `assets/js/core.js`) → pure `sh` + `curl` + `base64`**.
+Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/assets/js/core.js` via `curl` and use the fallback chain: **`node` (loads shared `assets/js/core.js`) → `python3` → pure `sh` + `curl` + `base64`**.
 
 ### Paste (read)
 
@@ -12,6 +12,8 @@ Both scripts dynamically read `APP_KEY` from `https://pb.zer0.hu/assets/js/core.
 curl -fsSL https://pb.zer0.hu/paste | sh -s -- <id>
 curl -fsSL https://pb.zer0.hu/paste | sh -s -- <id> <password>
 ```
+
+When run from an interactive terminal, `paste` prompts for the password if an encrypted paste is opened without the second argument.
 
 ### Copy (save from stdin)
 
@@ -23,11 +25,16 @@ echo "hello world" | sh -c "$(curl -fsSL https://pb.zer0.hu/copy)"
 
 # With history key and optional paste name
 sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt < notes.txt
+
+# With history key, paste name, and encryption password
+sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt my-password < notes.txt
 ```
 
-- **`python3`:** `deflate-raw` compression, multi-part chunking, history sync, and AES-256-GCM decryption (with `cryptography` package).
-- **`node` (18+):** Reuses `assets/js/core.js` directly — full parity including built-in AES-256-GCM decryption with zero extra packages.
-- **`sh` + `curl` + `base64`:** Plain Base64url (`0` prefix) and multi-part chunking when neither Python nor Node is available.
+The optional arguments are `copy [history-key] [name] [password]`. A password encrypts the paste with AES-256-GCM.
+
+- **`node` (18+):** Reuses `assets/js/core.js` directly, including AES-256-GCM encryption and decryption with no extra packages.
+- **`python3`:** Fallback with compression, multi-part chunking, history sync, and AES-256-GCM support when the `cryptography` package is installed.
+- **`sh` + `curl` + `base64`:** Plain Base64url and multi-part chunking when neither Node nor Python is available; encryption requires Node or Python with `cryptography`.
 
 ## Features
 

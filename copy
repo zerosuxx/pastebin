@@ -3,6 +3,7 @@ set -eu
 
 HISTORY_KEY="${1:-}"
 PASTE_NAME="${2:-cli}"
+PASTE_PASSWORD="${3:-}"
 BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
 API_BASE="${PB_API_BASE:-https://keyvalue.immanuel.co/api/KeyVal}"
 
@@ -20,7 +21,7 @@ if [ -z "$APP_KEY" ]; then
     exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
+if command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         TMP_DIR=$(mktemp -d)
         trap 'rm -rf "$TMP_DIR"' EXIT
@@ -28,12 +29,15 @@ if ! command -v python3 >/dev/null 2>&1; then
             echo "Error: failed to fetch ${BASE_URL}/assets/js/core.js" >&2
             exit 1
         fi
-        PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" node -e '
+        PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" node -e '
 const fs = require("fs");
+const { webcrypto } = require("node:crypto");
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const core = require(process.env.PB_CORE_PATH);
 const BASE_URL = (process.env.PB_BASE_URL || "https://pb.zer0.hu").replace(/\/+$/, "");
 const HISTORY_KEY = (process.env.PB_HISTORY_KEY || "").trim();
 const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
+const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
 (async () => {
     if (process.stdin.isTTY) {
         process.stderr.write("Enter content (press Ctrl+D to save):\n");
@@ -44,20 +48,28 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
         process.exit(1);
     }
     const ts = core.nowTs();
-    const single = await core.encodeText(core.serializePaste(PASTE_NAME, content, ts));
+    const encrypted = Boolean(PASTE_PASSWORD);
+    const salt = encrypted ? crypto.getRandomValues(new Uint8Array(core.ENC_SALT_BYTES)) : null;
+    const ivBase = encrypted ? crypto.getRandomValues(new Uint8Array(core.ENC_IV_BYTES)) : null;
+    const key = encrypted ? await core.deriveAesKey(PASTE_PASSWORD, salt) : null;
+    const encodePart = async (payload, idx) => encrypted
+        ? await core.encryptPart(payload, key, salt, ivBase, idx)
+        : (await core.encodeText(payload)).encoded;
+    const single = await encodePart(core.serializePaste(PASTE_NAME, content, ts), 0);
     let rootId;
     let partsCount = 1;
-    if (single.encoded.length <= core.MAX_VALUE_LENGTH) {
+    if (single.length <= core.MAX_VALUE_LENGTH) {
         rootId = core.generateId();
-        await core.updateValue(rootId, single.encoded);
+        await core.updateValue(rootId, single);
     } else {
-        const chunks = await core.splitTextIntoChunks(PASTE_NAME, content, false);
+        const chunks = await core.splitTextIntoChunks(PASTE_NAME, content, encrypted);
         const ids = core.generateUniqueIds(chunks.length);
         rootId = ids[0];
         partsCount = chunks.length;
         for (let i = 0; i < chunks.length; i++) {
             const nextId = i < chunks.length - 1 ? ids[i + 1] : "";
-            const { encoded } = await core.encodeText(core.serializeMultiPart(i, nextId, PASTE_NAME, chunks[i], ts));
+            const encoded = await encodePart(core.serializeMultiPart(i, nextId, PASTE_NAME, chunks[i], ts), i);
+            if (encoded.length > core.MAX_VALUE_LENGTH) throw new Error(`Part ${i + 1} exceeds the URL limit (${encoded.length} / ${core.MAX_VALUE_LENGTH}).`);
             await core.updateValue(ids[i], encoded);
         }
     }
@@ -79,6 +91,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     }
     const out = { id: rootId, url: `${BASE_URL}/${rootId}` };
     if (partsCount > 1) out.parts = partsCount;
+    if (encrypted) out.encrypted = true;
     console.log(JSON.stringify(out, null, 2));
 })().catch((err) => {
     console.error(`Error: ${err.message}`);
@@ -89,6 +102,11 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     fi
     if ! command -v base64 >/dev/null 2>&1; then
         echo "Error: python3 or base64 is required." >&2
+        exit 1
+    fi
+
+    if [ -n "$PASTE_PASSWORD" ]; then
+        echo "Error: encrypted pastes require Node.js or Python with the 'cryptography' package." >&2
         exit 1
     fi
 
@@ -231,7 +249,7 @@ const PASTE_NAME = (process.env.PB_NAME || "cli").trim();
     exit 0
 fi
 
-PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" python3 -c '
+PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" python3 -c '
 import base64
 import json
 import os
@@ -249,6 +267,7 @@ API_BASE = os.environ["PB_API_BASE"]
 BASE_URL = os.environ["PB_BASE_URL"].rstrip("/")
 HISTORY_KEY = os.environ.get("PB_HISTORY_KEY", "").strip()
 PASTE_NAME = os.environ.get("PB_NAME", "cli").replace("\r", " ").replace("\n", " ").replace("\x1f", " ").strip()
+PASTE_PASSWORD = os.environ.get("PB_PASSWORD", "")
 
 MAX_PATH_LENGTH = 260
 UPDATE_PATH_PREFIX = f"/api/KeyVal/UpdateValue/{APP_KEY}/"
@@ -388,9 +407,23 @@ def serialize_part(idx: int, next_id: str, name: str, chunk: str, ts: str) -> st
     return f"{PART_MARKER}{next_id}\n{chunk}"
 
 
-def chunk_fits(idx: int, name: str, chunk: str) -> bool:
-    encoded = encode_text(serialize_part(idx, DUMMY_NEXT_ID, name, chunk, DUMMY_TS))
-    return len(encoded) <= CHUNK_TARGET_LENGTH
+def packed_bytes(text: str) -> bytes:
+    raw = text.encode("utf-8")
+    comp = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-zlib.MAX_WBITS)
+    compressed = comp.compress(raw) + comp.flush()
+    return bytes([1]) + compressed if len(compressed) + 1 < len(raw) + 1 else bytes([0]) + raw
+
+
+def encoded_length(text: str, idx: int, encrypted: bool) -> int:
+    if not encrypted:
+        return len(encode_text(text))
+    packed_len = len(packed_bytes(text))
+    overhead = 8 + 12 + 16 if idx == 0 else 16
+    return 1 + ((packed_len + overhead) * 4 + 2) // 3
+
+
+def chunk_fits(idx: int, name: str, chunk: str, encrypted: bool = False) -> bool:
+    return encoded_length(serialize_part(idx, DUMMY_NEXT_ID, name, chunk, DUMMY_TS), idx, encrypted) <= CHUNK_TARGET_LENGTH
 
 
 def split_lines_keep_ends(text: str):
@@ -398,8 +431,8 @@ def split_lines_keep_ends(text: str):
     return lines if lines else [text]
 
 
-def split_text_into_chunks(name: str, full_text: str):
-    if len(encode_text(serialize_single(name, full_text, DUMMY_TS))) <= MAX_VALUE_LENGTH:
+def split_text_into_chunks(name: str, full_text: str, encrypted: bool = False):
+    if encoded_length(serialize_single(name, full_text, DUMMY_TS), 0, encrypted) <= MAX_VALUE_LENGTH:
         return [full_text]
 
     lines = split_lines_keep_ends(full_text)
@@ -409,7 +442,7 @@ def split_text_into_chunks(name: str, full_text: str):
 
     while off < len(lines):
         rem = "".join(lines[off:])
-        if chunk_fits(part_idx, name, rem):
+        if chunk_fits(part_idx, name, rem, encrypted):
             chunks.append(rem)
             break
 
@@ -417,7 +450,7 @@ def split_text_into_chunks(name: str, full_text: str):
         while lo <= hi:
             mid = (lo + hi) // 2
             cand = "".join(lines[off:off + mid])
-            if chunk_fits(part_idx, name, cand):
+            if chunk_fits(part_idx, name, cand, encrypted):
                 best = mid
                 lo = mid + 1
             else:
@@ -433,7 +466,7 @@ def split_text_into_chunks(name: str, full_text: str):
         clo, chi, cbest = 1, len(huge), 1
         while clo <= chi:
             mid = (clo + chi) // 2
-            if chunk_fits(part_idx, name, huge[:mid]):
+            if chunk_fits(part_idx, name, huge[:mid], encrypted):
                 cbest = mid
                 clo = mid + 1
             else:
@@ -448,6 +481,15 @@ def split_text_into_chunks(name: str, full_text: str):
         part_idx += 1
 
     return chunks if chunks else [""]
+
+
+def encrypt_part(text: str, key, salt: bytes, iv_base: bytes, idx: int) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    iv = bytearray(iv_base)
+    iv[-4:] = (int.from_bytes(iv[-4:], "big") ^ idx).to_bytes(4, "big")
+    cipher = AESGCM(key).encrypt(bytes(iv), packed_bytes(text), None)
+    payload = salt + iv_base + cipher if idx == 0 else cipher
+    return ("2" if idx == 0 else "3") + b64url_encode(payload)
 
 
 def parse_history(raw_text: str):
@@ -500,20 +542,36 @@ def main():
         sys.exit(1)
 
     ts = to_base36(int(time.time()))
-    single_encoded = encode_text(serialize_single(PASTE_NAME, content, ts))
+    salt = os.urandom(8) if PASTE_PASSWORD else b""
+    iv_base = os.urandom(12) if PASTE_PASSWORD else b""
+    key = None
+    if PASTE_PASSWORD:
+        try:
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        except ImportError:
+            print("Error: encrypted pastes require Python package 'cryptography' when Node.js is unavailable.", file=sys.stderr)
+            sys.exit(1)
+        key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=100000).derive(PASTE_PASSWORD.encode("utf-8"))
+
+    def encode_part(payload: str, idx: int) -> str:
+        return encrypt_part(payload, key, salt, iv_base, idx) if PASTE_PASSWORD else encode_text(payload)
+
+    single_encoded = encode_part(serialize_single(PASTE_NAME, content, ts), 0)
 
     if len(single_encoded) <= MAX_VALUE_LENGTH:
         root_id = generate_id()
         update_value(root_id, single_encoded)
         parts_count = 1
     else:
-        chunks = split_text_into_chunks(PASTE_NAME, content)
+        chunks = split_text_into_chunks(PASTE_NAME, content, bool(PASTE_PASSWORD))
         ids = generate_unique_ids(len(chunks))
         root_id = ids[0]
         parts_count = len(chunks)
         for idx, chunk in enumerate(chunks):
             next_id = ids[idx + 1] if idx < len(chunks) - 1 else ""
-            encoded = encode_text(serialize_part(idx, next_id, PASTE_NAME, chunk, ts))
+            encoded = encode_part(serialize_part(idx, next_id, PASTE_NAME, chunk, ts), idx)
             update_value(ids[idx], encoded)
 
     if HISTORY_KEY:
@@ -525,6 +583,8 @@ def main():
     result = {"id": root_id, "url": f"{BASE_URL}/{root_id}"}
     if parts_count > 1:
         result["parts"] = parts_count
+    if PASTE_PASSWORD:
+        result["encrypted"] = True
     print(json.dumps(result, indent=2))
 
 

@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.14] - 2026-12-31
+
+### Added
+- Added optional password encryption as the third `copy` CLI argument and an encrypted marker in the View Paste modal.
+- Added interactive password prompts for encrypted `paste` CLI reads.
+
+### Changed
+- Made Node.js the first CLI runtime, followed by Python and then the pure shell fallback.
+
 ## [0.20.13] - 2026-12-31
 
 ### Fixed

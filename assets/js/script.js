@@ -872,6 +872,10 @@ async function openViewModal(id, fallbackName = '') {
         const formattedDate = formatTimestamp(paste.ts);
         const metaParts = [`/${id}`];
         if (paste.parts.length > 1) metaParts.push(`${paste.parts.length} parts`);
+        if (paste.encrypted) {
+            metaParts.push('Encrypted');
+            elements.viewModalPasteCommand.textContent = `curl -fsSL https://pb.zer0.hu/paste | sh -s -- ${id} <password>`;
+        }
         if (formattedDate) metaParts.push(formattedDate);
         elements.viewModalMeta.textContent = metaParts.join(' • ');
 

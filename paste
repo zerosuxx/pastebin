@@ -25,7 +25,7 @@ if [ -z "$APP_KEY" ]; then
     exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
+if command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         TMP_DIR=$(mktemp -d)
         trap 'rm -rf "$TMP_DIR"' EXIT
@@ -36,7 +36,35 @@ if ! command -v python3 >/dev/null 2>&1; then
         PB_CORE_PATH="$TMP_DIR/core.js" PB_ID="$PASTE_ID" PB_PASSWORD="$PASSWORD" node -e '
 const core = require(process.env.PB_CORE_PATH);
 const PASTE_ID = (process.env.PB_ID || "").trim();
-const PASSWORD = process.env.PB_PASSWORD || "";
+let PASSWORD = process.env.PB_PASSWORD || "";
+function promptPassword() {
+    const fs = require("fs");
+    const { spawnSync } = require("child_process");
+    let fd;
+    let echoDisabled = false;
+    try {
+        fd = fs.openSync("/dev/tty", "r+");
+        fs.writeSync(fd, "Password: ");
+        const hidden = spawnSync("stty", ["-echo"], { stdio: [fd, fd, fd] });
+        if (hidden.status !== 0) return "";
+        echoDisabled = true;
+        const chars = [];
+        const byte = Buffer.alloc(1);
+        while (fs.readSync(fd, byte, 0, 1, null) === 1) {
+            if (byte[0] === 10 || byte[0] === 13) break;
+            chars.push(byte[0]);
+        }
+        return Buffer.from(chars).toString("utf8");
+    } catch {
+        return "";
+    } finally {
+        if (echoDisabled && fd !== undefined) {
+            spawnSync("stty", ["echo"], { stdio: [fd, fd, fd] });
+            fs.writeSync(fd, "\n");
+        }
+        if (fd !== undefined) fs.closeSync(fd);
+    }
+}
 (async () => {
     const firstRaw = await core.getValue(PASTE_ID);
     if (!firstRaw || firstRaw === "\x27\x27") {
@@ -47,8 +75,11 @@ const PASSWORD = process.env.PB_PASSWORD || "";
     let encCtx = null;
     if (firstRaw[0] === core.ENC_PREFIX_HEAD) {
         if (!PASSWORD) {
-            console.error(`Error: paste ${PASTE_ID} is encrypted. Pass password as the 2nd argument.`);
-            process.exit(1);
+            PASSWORD = promptPassword();
+            if (!PASSWORD) {
+                console.error(`Error: paste ${PASTE_ID} is encrypted. Pass the password as the 2nd argument or run from an interactive terminal.`);
+                process.exit(1);
+            }
         }
         const dec = await core.decryptHeadPart(firstRaw, PASSWORD);
         firstDecoded = dec.text;
@@ -169,7 +200,7 @@ const PASSWORD = process.env.PB_PASSWORD || "";
                 exit 1
                 ;;
             2|3)
-                echo "Error: paste '${CUR_ID}' is encrypted and requires python3 (with cryptography) to decrypt." >&2
+                echo "Error: encrypted pastes require Node.js or Python with the 'cryptography' package." >&2
                 exit 1
                 ;;
             0)
@@ -334,6 +365,7 @@ def strip_name_header(text: str) -> str:
 
 
 def main():
+    global PASSWORD
     first_raw = get_value(PASTE_ID)
     if not first_raw or first_raw == "''":
         print(f"Error: paste '{PASTE_ID}' not found.", file=sys.stderr)
@@ -344,8 +376,15 @@ def main():
 
     if first_raw[0] == ENC_HEAD:
         if not PASSWORD:
-            print(f"Error: paste '{PASTE_ID}' is encrypted. Pass password as the 2nd argument.", file=sys.stderr)
-            sys.exit(1)
+            if sys.stderr.isatty() or sys.stdout.isatty():
+                try:
+                    import getpass
+                    PASSWORD = getpass.getpass("Password: ")
+                except Exception:
+                    PASSWORD = ""
+            if not PASSWORD:
+                print(f"Error: paste '{PASTE_ID}' is encrypted. Pass the password as the 2nd argument or run from an interactive terminal.", file=sys.stderr)
+                sys.exit(1)
         combined = b64url_decode(first_raw[1:])
         salt = combined[:ENC_SALT_BYTES]
         enc_iv_base = combined[ENC_SALT_BYTES:ENC_SALT_BYTES + ENC_IV_BYTES]
