@@ -1,6 +1,7 @@
 const APP_KEY = 'emob4cwh';
 const API_BASE = 'https://keyvalue.immanuel.co/api/KeyVal';
 const MAX_VALUE_LENGTH = 1024;
+const CHUNK_TARGET_LENGTH = MAX_VALUE_LENGTH - 24;
 const API_MAX_RETRIES = 5;
 const API_RETRY_BASE_DELAY_MS = 300;
 const HISTORY_STORAGE_KEY = 'pb_history_key';
@@ -9,8 +10,8 @@ const THEME_STORAGE_KEY = 'pb_theme';
 const REDIRECT_ID_KEY = 'pb_redirect_id';
 const ID_LENGTH = 6;
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
-const DUMMY_NEXT_ID = '000000';
-const DUMMY_TS = '000000';
+const DUMMY_NEXT_ID = 'a9zQ7x';
+const DUMMY_TS = 't8mK3p';
 const PART_MARKER = '\x1e';
 const TS_MARKER = '\x1f';
 
@@ -578,7 +579,7 @@ function parseStoredPayload(raw) {
 async function chunkFits(index, name, chunk) {
     const payload = serializeMultiPart(index, DUMMY_NEXT_ID, name, chunk, DUMMY_TS);
     const { encoded } = await encodeText(payload);
-    return encoded.length <= MAX_VALUE_LENGTH;
+    return encoded.length <= CHUNK_TARGET_LENGTH;
 }
 
 function avoidSurrogateSplit(text, index) {

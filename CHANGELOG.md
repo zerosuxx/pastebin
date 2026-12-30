@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-30
+
+### Fixed
+- Multi-part chunking could overflow the 1024-char limit when saving because the `000000` dummy ID/timestamp compressed smaller than real random IDs. Now uses non-repeating placeholders (`a9zQ7x` / `t8mK3p`) and a 24-char safety margin (`CHUNK_TARGET_LENGTH = 1000`).
+
 ## [0.7.0] - 2026-12-30
 
 ### Added
