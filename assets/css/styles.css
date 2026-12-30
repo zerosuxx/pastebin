@@ -1002,6 +1002,7 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    min-width: 0;
 }
 
 .modal-title {
@@ -1067,6 +1068,37 @@ body {
     align-items: center;
     gap: 0.55rem;
     min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+}
+
+.modal-title-group .modal-title {
+    min-width: 0;
+    max-width: 100%;
+}
+
+#view-modal-close {
+    flex: 0 0 auto;
+}
+
+.view-modal-command {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-input);
+}
+
+.view-modal-command code {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
 }
 
 .view-modal-pre {

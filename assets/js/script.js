@@ -87,6 +87,8 @@ const elements = {
     viewModalClose: document.getElementById('view-modal-close'),
     viewModalCopy: document.getElementById('view-modal-copy'),
     viewModalLoad: document.getElementById('view-modal-load'),
+    viewModalPasteCommand: document.getElementById('view-modal-paste-command'),
+    viewModalPasteCopy: document.getElementById('view-modal-paste-copy'),
     decodeModalBtn: document.getElementById('decode-modal-btn'),
     decodeModal: document.getElementById('decode-modal'),
     decodeModalClose: document.getElementById('decode-modal-close'),
@@ -828,6 +830,7 @@ function closeViewModal() {
 
 async function openViewModal(id, fallbackName = '') {
     elements.viewModalTitle.textContent = fallbackName || id;
+    elements.viewModalPasteCommand.textContent = `curl -fsSL https://pb.zer0.hu/paste | sh -s -- ${id}`;
     elements.viewModalMeta.textContent = `/${id}`;
     elements.viewModalMeta.hidden = false;
     elements.viewModalCode.textContent = 'Loading...';
@@ -1681,6 +1684,9 @@ elements.viewModalCopy.addEventListener('click', () => {
     if (activeViewPaste && activeViewPaste.content) {
         copyToClipboard(activeViewPaste.content, 'Code copied to clipboard.');
     }
+});
+elements.viewModalPasteCopy.addEventListener('click', () => {
+    copyToClipboard(elements.viewModalPasteCommand.textContent, 'Paste command copied to clipboard.');
 });
 elements.viewModalRawCopy.addEventListener('click', () => {
     const rawText = elements.viewModalRaw.textContent;
