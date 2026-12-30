@@ -16,7 +16,8 @@ Guidelines for working on this repository.
 - **UI language:** English only. Default theme is `dark`.
 - **API calls:** Route requests through `fetchWithRetry` (5 retries with exponential backoff).
 - **SVG visibility:** Do not use `.hidden` on `SVGElement`; control icon visibility via CSS (`[data-theme="..."]`).
-- **Verification:** Run `node --check script.js` after JavaScript changes.
+- **Keep core logic & CLI fallbacks in sync:** Whenever shared logic changes (encoding, encryption, chunking, timestamp format, TSV history format, URL limits), update `core.js` (used by both browser `script.js` and Node.js fallback) **and** the `python3` / pure `sh` fallbacks in `copy` and `paste` together.
+- **Verification:** Run `node --check core.js`, `node --check script.js`, `sh -n copy`, `sh -n paste`, and `node tests/integration.test.js` after changes.
 
 ## Commit Messages
 
