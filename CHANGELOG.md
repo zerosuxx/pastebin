@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Changed the header New Paste button to a compact plus icon.
 
+## [0.20.2] - 2026-12-30
+
+### Changed
+- Displayed multipart encoded values as ordered raw lines so the copy action returns only the encoded values.
+
+## [0.20.3] - 2026-12-30
+
+### Changed
+- Made the editor use one text field for multipart pastes and added multipart encoded value support to the decoder.
+
+## [0.20.4] - 2026-12-30
+
+### Added
+- Added separate per-part save progress and result indicators while keeping the editor in one field.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

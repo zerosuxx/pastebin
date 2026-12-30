@@ -48,6 +48,7 @@ const elements = {
     loadHistoryBtn: document.getElementById('load-history-btn'),
     copyHistoryUrlBtn: document.getElementById('copy-history-url-btn'),
     editorBlocks: document.getElementById('editor-blocks'),
+    editorPartStatus: document.getElementById('editor-part-status'),
     languageSelect: document.getElementById('language-select'),
     detectedLangBadge: document.getElementById('detected-lang-badge'),
     syntaxBadge: document.getElementById('syntax-badge'),
@@ -399,8 +400,38 @@ function setPartSaveStatus(ref, state, message = '') {
     }
 }
 
+function renderPartSaveStatuses(count) {
+    const items = [];
+    elements.editorPartStatus.replaceChildren();
+    elements.editorPartStatus.hidden = count < 2;
+    if (count < 2) return items;
+
+    for (let idx = 0; idx < count; idx++) {
+        const item = document.createElement('span');
+        item.className = 'editor-part-status-item is-saving';
+        item.dataset.part = String(idx + 1);
+        item.textContent = `Part ${idx + 1}: Saving...`;
+        elements.editorPartStatus.appendChild(item);
+        items.push(item);
+    }
+    return items;
+}
+
+function setPartProgress(item, state, message = '') {
+    if (!item) return;
+    item.className = `editor-part-status-item is-${state}`;
+    item.textContent = state === 'saved'
+        ? `Part ${item.dataset.part}: Saved`
+        : state === 'error'
+            ? `Part ${item.dataset.part}: Failed`
+            : `Part ${item.dataset.part}: Saving...`;
+    if (message) item.title = message;
+}
+
 function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
-    const safeParts = parts.length > 0 ? parts : [''];
+    const safeParts = [parts.join('')];
+    elements.editorPartStatus.replaceChildren();
+    elements.editorPartStatus.hidden = true;
     elements.editorBlocks.innerHTML = '';
     elements.editorBlocks.setAttribute('data-count', String(safeParts.length));
     blockRefs = [];
@@ -539,48 +570,7 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
     }
 }
 
-async function resplitCurrentContent({ keepFocus = false } = {}) {
-    const name = elements.nameInput.value;
-    const fullText = getFullContent();
-    if (!fullText) return;
-
-    const currentParts = getParts();
-    const chunks = await splitTextIntoChunks(name, fullText, elements.encryptCheckbox.checked);
-
-    const changed =
-        chunks.length !== currentParts.length ||
-        chunks.some((c, i) => c !== currentParts[i]);
-
-    if (!changed) {
-        updateSizeMeter();
-        return;
-    }
-
-    let focusIndex = -1;
-    let caretPos = -1;
-    if (keepFocus && document.activeElement && document.activeElement.classList.contains('code-editor')) {
-        const activeIdx = blockRefs.findIndex((r) => r.textarea === document.activeElement);
-        if (activeIdx !== -1) {
-            const offsetBefore = currentParts.slice(0, activeIdx).join('').length;
-            const globalCaret = offsetBefore + document.activeElement.selectionStart;
-            let acc = 0;
-            for (let i = 0; i < chunks.length; i++) {
-                if (globalCaret <= acc + chunks[i].length || i === chunks.length - 1) {
-                    focusIndex = i;
-                    caretPos = globalCaret - acc;
-                    break;
-                }
-                acc += chunks[i].length;
-            }
-        }
-    }
-
-    renderEditorBlocks(chunks, { focusIndex, caretPos });
-    if (chunks.length > 1) {
-        elements.editorModeLabel.textContent = `Split into ${chunks.length} parts`;
-    } else if (elements.editorModeLabel.textContent.startsWith('Split into ')) {
-        elements.editorModeLabel.textContent = 'New snippet';
-    }
+async function resplitCurrentContent() {
     await updateSizeMeter();
 }
 
@@ -706,7 +696,8 @@ function closeDecodeModal() {
 }
 
 async function updateDecodeOutput() {
-    const rawInput = unwrapApiString(elements.decodeInput.value.trim());
+    const rawValues = elements.decodeInput.value.trim().split(/\r?\n/).map((value) => unwrapApiString(value.trim())).filter(Boolean);
+    const rawInput = rawValues[0] || '';
     if (!rawInput) {
         elements.decodeMeta.hidden = true;
         elements.decodeMeta.textContent = '';
@@ -731,7 +722,7 @@ async function updateDecodeOutput() {
                     ? 'AES-256-GCM (continuation)'
                     : 'legacy b64url';
 
-    if (encryptedCont) {
+    if (encryptedCont && rawValues.length === 1) {
         activeDecodedText = '';
         elements.decodeMeta.textContent = mode;
         elements.decodeMeta.hidden = false;
@@ -741,6 +732,7 @@ async function updateDecodeOutput() {
     }
 
     let decoded;
+    let multipartOutputText = '';
     try {
         if (encrypted) {
             const password = elements.decodePasswordInput.value;
@@ -754,8 +746,27 @@ async function updateDecodeOutput() {
             }
             const res = await decryptHeadPart(rawInput, password);
             decoded = res.text;
+            if (rawValues.length > 1) {
+                const firstStored = parseStoredPayload(decoded);
+                if (!firstStored.isMultiPart) throw new Error('The first value is not a multipart head.');
+                const decodedParts = [firstStored.rest];
+                for (let idx = 1; idx < rawValues.length; idx++) {
+                    const part = await decryptContPart(rawValues[idx], res.key, res.ivBase, idx);
+                    decodedParts.push(parseStoredPayload(part).rest);
+                }
+                multipartOutputText = decodedParts.join('');
+            }
         } else {
             decoded = await decodeText(rawInput);
+            if (rawValues.length > 1) {
+                const firstStored = parseStoredPayload(decoded);
+                if (!firstStored.isMultiPart) throw new Error('The first value is not a multipart head.');
+                const decodedParts = [firstStored.rest];
+                for (const rawPart of rawValues.slice(1)) {
+                    decodedParts.push(parseStoredPayload(await decodeText(rawPart)).rest);
+                }
+                multipartOutputText = decodedParts.join('');
+            }
         }
     } catch (err) {
         activeDecodedText = '';
@@ -768,10 +779,10 @@ async function updateDecodeOutput() {
 
     try {
         const stored = parseStoredPayload(decoded);
-        const meta = [mode, `${rawInput.length} -> ${decoded.length} chars`];
-        let outputText = decoded;
+        const meta = [mode, rawValues.length > 1 ? `${rawValues.length} encoded parts` : `${rawInput.length} -> ${decoded.length} chars`];
+        let outputText = rawValues.length > 1 ? multipartOutputText : decoded;
 
-        if (stored.isMultiPart) {
+        if (rawValues.length === 1 && stored.isMultiPart) {
             meta.push(stored.nextId ? `multi-part (next: /${stored.nextId})` : 'multi-part (last)');
             outputText = stored.rest;
         }
@@ -862,8 +873,11 @@ async function openViewModal(id, fallbackName = '') {
                 ? `Encoded Values (${paste.rawParts.length} parts)`
                 : 'Encoded Value';
             elements.viewModalRaw.textContent = paste.rawParts.length > 1
-                ? paste.rawParts.map((item, idx) => `Part ${idx + 1} (/${item.id}):\n${item.value}`).join('\n\n')
+                ? paste.rawParts.map((item) => item.value).join('\n')
                 : paste.rawParts[0].value;
+            if (paste.rawParts.length > 1) {
+                elements.viewModalRawLabel.textContent = `Encoded Values (${paste.rawParts.length} parts, one per line)`;
+            }
             elements.viewModalRawSection.hidden = false;
         }
 
@@ -942,10 +956,8 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
             elements.meterFill.className = 'meter-fill';
             elements.sizeLabel.parentElement.classList.remove('danger');
             elements.resplitBtn.hidden = true;
-
             if (len > MAX_VALUE_LENGTH) {
                 elements.meterFill.classList.add('warning');
-                elements.resplitBtn.hidden = false;
             } else if (len > MAX_VALUE_LENGTH * 0.85) {
                 elements.meterFill.classList.add('warning');
             }
@@ -1507,6 +1519,8 @@ async function handleSave(e) {
             rootId = generateId();
             await updateValue(rootId, singleEncodedStr);
             savedParts = [content];
+            elements.editorPartStatus.replaceChildren();
+            elements.editorPartStatus.hidden = true;
             renderEditorBlocks(savedParts);
         } else {
             savedParts = await splitTextIntoChunks(name, content, isEncrypted);
@@ -1514,34 +1528,48 @@ async function handleSave(e) {
             rootId = ids[0];
 
             renderEditorBlocks(savedParts);
-            blockRefs.forEach((ref) => setPartSaveStatus(ref, 'saving'));
+            const partStatusItems = renderPartSaveStatuses(savedParts.length);
+            elements.editorModeLabel.textContent = `Saving 0/${savedParts.length} parts...`;
 
             const encodedParts = await Promise.all(
                 savedParts.map(async (chunk, idx) => {
-                    const nextId = idx < savedParts.length - 1 ? ids[idx + 1] : '';
-                    const payload = serializeMultiPart(idx, nextId, name, chunk, ts);
-                    const encoded = isEncrypted
-                        ? await encryptPart(payload, encKey, encSalt, encIvBase, idx)
-                        : (await encodeText(payload)).encoded;
-                    return { encoded };
+                    try {
+                        const nextId = idx < savedParts.length - 1 ? ids[idx + 1] : '';
+                        const payload = serializeMultiPart(idx, nextId, name, chunk, ts);
+                        const encoded = isEncrypted
+                            ? await encryptPart(payload, encKey, encSalt, encIvBase, idx)
+                            : (await encodeText(payload)).encoded;
+                        return { encoded };
+                    } catch (err) {
+                        return { error: err.message || 'Encoding failed' };
+                    }
                 })
             );
 
             let failedCount = 0;
+            let savedCount = 0;
             const uploadTasks = encodedParts.map(async (item, idx) => {
-                const ref = blockRefs[idx];
+                const statusItem = partStatusItems[idx];
+                if (item.error) {
+                    failedCount++;
+                    setPartProgress(statusItem, 'error', item.error);
+                    elements.editorModeLabel.textContent = `Saving ${savedCount}/${savedParts.length} parts...`;
+                    return;
+                }
                 if (item.encoded.length > MAX_VALUE_LENGTH) {
                     failedCount++;
-                    setPartSaveStatus(ref, 'error', `Exceeds ${MAX_VALUE_LENGTH} chars (${item.encoded.length})`);
+                    setPartProgress(statusItem, 'error', `Exceeds ${MAX_VALUE_LENGTH} chars (${item.encoded.length})`);
                     return;
                 }
                 try {
                     await updateValue(ids[idx], item.encoded);
-                    setPartSaveStatus(ref, 'saved', `Saved as /${ids[idx]}`);
+                    savedCount++;
+                    setPartProgress(statusItem, 'saved', `Saved as /${ids[idx]}`);
                 } catch (err) {
                     failedCount++;
-                    setPartSaveStatus(ref, 'error', err.message || 'Save failed');
+                    setPartProgress(statusItem, 'error', err.message || 'Save failed');
                 }
+                elements.editorModeLabel.textContent = `Saving ${savedCount}/${savedParts.length} parts...`;
             });
 
             await Promise.all(uploadTasks);

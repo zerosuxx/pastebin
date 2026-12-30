@@ -455,6 +455,40 @@ body {
     display: none;
 }
 
+.editor-part-status {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 0.4rem;
+    padding: 0.6rem 0.9rem;
+    border-top: 1px solid var(--border);
+    background: var(--editor-header-bg);
+}
+
+.editor-part-status[hidden] {
+    display: none;
+}
+
+.editor-part-status-item {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--fg-muted);
+}
+
+.editor-part-status-item.is-saving {
+    color: var(--warning);
+}
+
+.editor-part-status-item.is-saved {
+    color: var(--success);
+}
+
+.editor-part-status-item.is-error {
+    color: var(--danger);
+}
+
 .editor-block-title {
     font-family: var(--font-mono);
     font-weight: 600;
