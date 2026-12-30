@@ -93,6 +93,10 @@ const elements = {
     cliPasteCopy: document.getElementById('cli-paste-copy'),
     cliPastePasswordCommand: document.getElementById('cli-paste-password-command'),
     cliPastePasswordCopy: document.getElementById('cli-paste-password-copy'),
+    cliCopyHistoryCommand: document.getElementById('cli-copy-history-command'),
+    cliCopyHistoryCopy: document.getElementById('cli-copy-history-copy'),
+    cliCopyCommand: document.getElementById('cli-copy-command'),
+    cliCopyCopy: document.getElementById('cli-copy-copy'),
     decodeModalBtn: document.getElementById('decode-modal-btn'),
     decodeModal: document.getElementById('decode-modal'),
     decodeModalClose: document.getElementById('decode-modal-close'),
@@ -1254,7 +1258,11 @@ async function deletePasteRemote(id, name = '') {
 function renderHistory(historyKey) {
     elements.historyList.innerHTML = '';
 
-    const entries = Object.entries(getCombinedHistory()).reverse();
+    const entries = Object.entries(getCombinedHistory()).sort((a, b) => {
+        const tsA = parseInt(normalizeHistoryEntry(a[1]).ts, 36) || 0;
+        const tsB = parseInt(normalizeHistoryEntry(b[1]).ts, 36) || 0;
+        return tsB - tsA;
+    });
     elements.historyMeta.textContent = historyKey
         ? `local + ${historyKey} (${entries.length})`
         : `local (${entries.length})`;
@@ -1737,6 +1745,12 @@ elements.cliPasteCopy.addEventListener('click', () => {
 });
 elements.cliPastePasswordCopy.addEventListener('click', () => {
     copyToClipboard(elements.cliPastePasswordCommand.textContent, 'Password-protected paste command copied to clipboard.');
+});
+elements.cliCopyHistoryCopy.addEventListener('click', () => {
+    copyToClipboard(elements.cliCopyHistoryCommand.textContent, 'History Key copy command copied to clipboard.');
+});
+elements.cliCopyCopy.addEventListener('click', () => {
+    copyToClipboard(elements.cliCopyCommand.textContent, 'Save command copied to clipboard.');
 });
 elements.viewModalRawCopy.addEventListener('click', () => {
     const rawText = elements.viewModalRaw.textContent;

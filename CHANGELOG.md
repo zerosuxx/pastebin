@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.11] - 2026-12-31
+
+### Added
+- Added a `copy` CLI example using a History Key and paste name.
+
+### Changed
+- Sorted history entries by timestamp, newest first.
+
+## [0.20.12] - 2026-12-31
+
+### Changed
+- Added a copy button to the basic `copy` CLI example.
+
 ## [0.20.10] - 2026-12-31
 
 ### Changed

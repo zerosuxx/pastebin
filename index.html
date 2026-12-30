@@ -222,7 +222,25 @@
                 <div>
                     <h3>Save a paste</h3>
                     <p>Pipe text into <code>copy</code>. Large pastes are split automatically.</p>
-                    <pre class="cli-command"><code>echo "hello world" | sh -c "$(curl -fsSL https://pb.zer0.hu/copy)"</code></pre>
+                    <div class="cli-command-row">
+                        <pre class="cli-command"><code id="cli-copy-command">echo "hello world" | sh -c "$(curl -fsSL https://pb.zer0.hu/copy)"</code></pre>
+                        <button type="button" class="icon-btn icon-btn-sm cli-copy-btn" id="cli-copy-copy" title="Copy save command" aria-label="Copy save command">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                        </button>
+                    </div>
+                    <p class="cli-command-label">With a History Key and optional name</p>
+                    <div class="cli-command-row">
+                        <pre class="cli-command"><code id="cli-copy-history-command">sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt &lt; notes.txt</code></pre>
+                        <button type="button" class="icon-btn icon-btn-sm cli-copy-btn" id="cli-copy-history-copy" title="Copy History Key example" aria-label="Copy History Key example">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
                 <div>
                     <h3>Read a paste</h3>
@@ -260,7 +278,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         class="footer-version"
-                    >v0.20.10</a>
+                    >v0.20.12</a>
                 </p>
             </div>
         </footer>
