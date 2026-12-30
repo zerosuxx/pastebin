@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-30
+
+### Added
+- Static zero-build pastebin web app hosted at `pb.zer0.hu` backed by `keyvalue.immanuel.co`.
+- Browser-native `deflate-raw` + URL-safe Base64url compression to maximize capacity within the 1024-character limit.
+- Clean `/<id>` URLs via `404.html` SPA redirect using `sessionStorage` (no query params).
+- Automatic multi-part splitting across linked code editor blocks when snippets exceed 1024 compressed characters.
+- Local history persistence in `localStorage` (`pb_local_history`) plus optional remote History Key sync using compressed TSV (`id\tname`, backward-compatible with JSON).
+- Persisted last-used History Key (`pb_history_key`) and source badges (`local`, `<historyKey>`, `local + <historyKey>`) on history items.
+- Resilient API client with 5 retries and exponential backoff + jitter (`fetchWithRetry`).
+- Modern dark-first UI with emerald/teal accent, persistent dark/light theme toggle, responsive layout, and custom SVG favicon.
+- Language-specific syntax highlighting (`highlight.js`) with auto-detection from file extension and content.
+- Lightweight client-side syntax validation badge (`✓ valid` / `✕ invalid`) for JSON, JavaScript, XML/SVG, and CSS.
+- QR code modal and icon buttons next to `Copy Link` and on each history item.
+- GitHub repository link in the header and changelog version link in the footer.
+- `README.md` and `AGENTS.md` documentation.

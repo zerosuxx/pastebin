@@ -57,6 +57,7 @@ const elements = {
     editorBlocks: document.getElementById('editor-blocks'),
     languageSelect: document.getElementById('language-select'),
     detectedLangBadge: document.getElementById('detected-lang-badge'),
+    syntaxBadge: document.getElementById('syntax-badge'),
     editorModeLabel: document.getElementById('editor-mode-label'),
     resplitBtn: document.getElementById('resplit-btn'),
     copyCodeBtn: document.getElementById('copy-code-btn'),
@@ -68,7 +69,14 @@ const elements = {
     compressionLabel: document.getElementById('compression-label'),
     resultBar: document.getElementById('result-bar'),
     resultLink: document.getElementById('result-link'),
+    qrUrlBtn: document.getElementById('qr-url-btn'),
     copyUrlBtn: document.getElementById('copy-url-btn'),
+    qrModal: document.getElementById('qr-modal'),
+    qrModalTitle: document.getElementById('qr-modal-title'),
+    qrCodeContainer: document.getElementById('qr-code-container'),
+    qrModalUrl: document.getElementById('qr-modal-url'),
+    qrModalClose: document.getElementById('qr-modal-close'),
+    qrModalCopy: document.getElementById('qr-modal-copy'),
     historyMeta: document.getElementById('history-meta'),
     historyList: document.getElementById('history-list'),
     toastContainer: document.getElementById('toast-container'),
@@ -191,6 +199,138 @@ function updateAllHighlights() {
     } else {
         elements.detectedLangBadge.hidden = true;
     }
+
+    const effectiveLang = resolved.lang || badgeLang || '';
+    updateSyntaxBadge(fullText, effectiveLang);
+}
+
+/* -------------------------- Syntax Validation --------------------------- */
+
+function validateCssSyntax(code) {
+    const stack = [];
+    let inString = '';
+    let inComment = false;
+    const pairs = { '{': '}', '(': ')', '[': ']' };
+    const closers = new Set(Object.values(pairs));
+
+    for (let i = 0; i < code.length; i++) {
+        const ch = code[i];
+        const next = code[i + 1];
+
+        if (inComment) {
+            if (ch === '*' && next === '/') {
+                inComment = false;
+                i++;
+            }
+            continue;
+        }
+
+        if (inString) {
+            if (ch === '\\') {
+                i++;
+            } else if (ch === inString) {
+                inString = '';
+            }
+            continue;
+        }
+
+        if (ch === '/' && next === '*') {
+            inComment = true;
+            i++;
+            continue;
+        }
+
+        if (ch === '"' || ch === "'") {
+            inString = ch;
+            continue;
+        }
+
+        if (pairs[ch]) {
+            stack.push(pairs[ch]);
+        } else if (closers.has(ch)) {
+            if (stack.length === 0 || stack.pop() !== ch) {
+                return { status: 'invalid', message: `Unexpected "${ch}"` };
+            }
+        }
+    }
+
+    if (inComment) return { status: 'invalid', message: 'Unclosed comment' };
+    if (inString) return { status: 'invalid', message: 'Unclosed string' };
+    if (stack.length > 0) return { status: 'invalid', message: `Missing "${stack[stack.length - 1]}"` };
+    return { status: 'valid', message: 'Valid CSS syntax' };
+}
+
+function validateXmlSyntax(code) {
+    const trimmed = code.trim();
+    const isHtmlDoc = /^<!doctype\s+html/i.test(trimmed) || /<html[\s>]/i.test(trimmed);
+    const name = elements.nameInput.value.trim().toLowerCase();
+    if (isHtmlDoc || name.endsWith('.html') || name.endsWith('.htm')) {
+        return null;
+    }
+
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(code, 'application/xml');
+    const errorEl = doc.querySelector('parsererror');
+    if (errorEl) {
+        const msg = (errorEl.textContent || 'Invalid XML').trim().split('\n')[0];
+        return { status: 'invalid', message: msg };
+    }
+    return { status: 'valid', message: 'Valid XML syntax' };
+}
+
+function validateSyntax(code, lang) {
+    if (!code.trim() || !lang || lang === 'plaintext') {
+        return null;
+    }
+
+    if (lang === 'json') {
+        try {
+            JSON.parse(code);
+            return { status: 'valid', message: 'Valid JSON' };
+        } catch (err) {
+            return { status: 'invalid', message: err.message || 'Invalid JSON' };
+        }
+    }
+
+    if (lang === 'javascript') {
+        if (/^\s*(import|export)\b/m.test(code)) {
+            return null;
+        }
+        try {
+            // Parses without executing
+            new Function(code);
+            return { status: 'valid', message: 'Valid JavaScript syntax' };
+        } catch (err) {
+            return { status: 'invalid', message: err.message || 'Invalid JavaScript syntax' };
+        }
+    }
+
+    if (lang === 'xml') {
+        return validateXmlSyntax(code);
+    }
+
+    if (lang === 'css') {
+        return validateCssSyntax(code);
+    }
+
+    return null;
+}
+
+function updateSyntaxBadge(code, lang) {
+    const result = validateSyntax(code, lang);
+    const badge = elements.syntaxBadge;
+    if (!result) {
+        badge.hidden = true;
+        badge.className = 'syntax-badge';
+        badge.textContent = '';
+        badge.removeAttribute('title');
+        return;
+    }
+
+    badge.hidden = false;
+    badge.className = `syntax-badge is-${result.status}`;
+    badge.textContent = result.status === 'valid' ? '✓ valid' : '✕ invalid';
+    badge.title = result.message;
 }
 
 function syncBlockScroll(ref) {
@@ -725,6 +865,37 @@ async function copyToClipboard(text, successMsg) {
     }
 }
 
+const QR_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="17"></line><line x1="14" y1="21" x2="17" y2="21"></line><line x1="21" y1="21" x2="21" y2="21"></line></svg>`;
+
+let activeQrUrl = '';
+
+function openQrModal(url, label = '') {
+    if (!url) return;
+    if (typeof window.qrcode !== 'function') {
+        showToast('QR generator is still loading, please try again.', 'error');
+        return;
+    }
+
+    try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        elements.qrCodeContainer.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+        elements.qrModalTitle.textContent = label ? `QR: ${label}` : 'QR Code';
+        elements.qrModalUrl.textContent = url;
+        activeQrUrl = url;
+        elements.qrModal.hidden = false;
+    } catch (err) {
+        console.error('QR generation error:', err);
+        showToast('Failed to generate QR code.', 'error');
+    }
+}
+
+function closeQrModal() {
+    elements.qrModal.hidden = true;
+    activeQrUrl = '';
+}
+
 function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
@@ -1069,6 +1240,16 @@ function renderHistory(historyKey) {
             sourceBadge.title = 'Saved in localStorage';
         }
 
+        const qrBtn = document.createElement('button');
+        qrBtn.type = 'button';
+        qrBtn.className = 'history-item-qr';
+        qrBtn.title = 'Show QR code';
+        qrBtn.setAttribute('aria-label', `Show QR code for ${id}`);
+        qrBtn.innerHTML = QR_ICON_SVG;
+        qrBtn.addEventListener('click', () => {
+            openQrModal(buildPasteUrl(id), name || id);
+        });
+
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'history-item-remove';
@@ -1078,6 +1259,7 @@ function renderHistory(historyKey) {
 
         row.appendChild(link);
         row.appendChild(sourceBadge);
+        row.appendChild(qrBtn);
         row.appendChild(removeBtn);
         elements.historyList.appendChild(row);
     }
@@ -1263,8 +1445,30 @@ elements.copyCodeBtn.addEventListener('click', () => {
     copyToClipboard(getFullContent(), 'Code copied to clipboard.');
 });
 
+elements.qrUrlBtn.addEventListener('click', () => {
+    const label = elements.nameInput.value.trim() || getPasteIdFromUrl();
+    openQrModal(elements.resultLink.href, label);
+});
+
 elements.copyUrlBtn.addEventListener('click', () => {
     copyToClipboard(elements.resultLink.href, 'Link copied to clipboard.');
+});
+
+elements.qrModalClose.addEventListener('click', closeQrModal);
+elements.qrModalCopy.addEventListener('click', () => {
+    if (activeQrUrl) {
+        copyToClipboard(activeQrUrl, 'Link copied to clipboard.');
+    }
+});
+elements.qrModal.addEventListener('click', (e) => {
+    if (e.target === elements.qrModal) {
+        closeQrModal();
+    }
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !elements.qrModal.hidden) {
+        closeQrModal();
+    }
 });
 
 elements.clearBtn.addEventListener('click', () => {
