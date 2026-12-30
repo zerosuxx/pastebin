@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Pastebin</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <script>
+        (function () {
+            var id = window.location.pathname.replace(/^\/+|\/+$/g, '');
+            if (id) {
+                try {
+                    sessionStorage.setItem('pb_redirect_id', id);
+                } catch (e) {}
+            }
+            window.location.replace('/');
+        })();
+    </script>
+</head>
+<body></body>
+</html>
