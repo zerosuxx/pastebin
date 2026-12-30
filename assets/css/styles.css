@@ -177,6 +177,12 @@ body {
     gap: 0.6rem;
 }
 
+.header-new-paste-btn {
+    font-size: 1.45rem;
+    font-weight: 500;
+    line-height: 1;
+}
+
 .icon-btn {
     display: inline-flex;
     align-items: center;
