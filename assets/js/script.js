@@ -46,7 +46,6 @@ const elements = {
     nameInput: document.getElementById('paste-name'),
     historyKeyInput: document.getElementById('history-key'),
     loadHistoryBtn: document.getElementById('load-history-btn'),
-    copyHistoryUrlBtn: document.getElementById('copy-history-url-btn'),
     editorBlocks: document.getElementById('editor-blocks'),
     editorPartStatus: document.getElementById('editor-part-status'),
     languageSelect: document.getElementById('language-select'),
@@ -90,6 +89,10 @@ const elements = {
     viewModalLoad: document.getElementById('view-modal-load'),
     viewModalPasteCommand: document.getElementById('view-modal-paste-command'),
     viewModalPasteCopy: document.getElementById('view-modal-paste-copy'),
+    cliPasteCommand: document.getElementById('cli-paste-command'),
+    cliPasteCopy: document.getElementById('cli-paste-copy'),
+    cliPastePasswordCommand: document.getElementById('cli-paste-password-command'),
+    cliPastePasswordCopy: document.getElementById('cli-paste-password-copy'),
     decodeModalBtn: document.getElementById('decode-modal-btn'),
     decodeModal: document.getElementById('decode-modal'),
     decodeModalClose: document.getElementById('decode-modal-close'),
@@ -1670,15 +1673,6 @@ elements.resplitBtn.addEventListener('click', () => {
 });
 
 elements.loadHistoryBtn.addEventListener('click', () => loadHistory(elements.historyKeyInput.value));
-elements.copyHistoryUrlBtn.addEventListener('click', () => {
-    const key = elements.historyKeyInput.value.trim();
-    if (!key) {
-        showToast('Please enter a history key first.', 'error');
-        elements.historyKeyInput.focus();
-        return;
-    }
-    copyToClipboard(buildGetValueUrl(key), 'KeyValue API URL copied to clipboard.');
-});
 elements.historyKeyInput.addEventListener('input', () => {
     persistHistoryKey(elements.historyKeyInput.value.trim());
 });
@@ -1737,6 +1731,12 @@ elements.viewModalCopy.addEventListener('click', () => {
 });
 elements.viewModalPasteCopy.addEventListener('click', () => {
     copyToClipboard(elements.viewModalPasteCommand.textContent, 'Paste command copied to clipboard.');
+});
+elements.cliPasteCopy.addEventListener('click', () => {
+    copyToClipboard(elements.cliPasteCommand.textContent, 'Paste command copied to clipboard.');
+});
+elements.cliPastePasswordCopy.addEventListener('click', () => {
+    copyToClipboard(elements.cliPastePasswordCommand.textContent, 'Password-protected paste command copied to clipboard.');
 });
 elements.viewModalRawCopy.addEventListener('click', () => {
     const rawText = elements.viewModalRaw.textContent;

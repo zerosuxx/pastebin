@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.10] - 2026-12-31
+
+### Changed
+- Split the paste CLI examples into separate commands and added a copy button for each.
+
+## [0.20.8] - 2026-12-31
+
+### Changed
+- Moved the History Key input and remote history control into the sticky site header, using an enter icon and removing the API URL copy button.
+
+## [0.20.9] - 2026-12-31
+
+### Added
+- Added a footer information box with examples for the `copy` and `paste` shell scripts.
+
 ## [0.20.1] - 2026-12-30
 
 ### Changed
@@ -35,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Wrapped metadata in both the View Paste and Decode Value modal headers.
+
+## [0.20.7] - 2026-12-31
+
+### Fixed
+- Allowed the editor status text to wrap on narrow screens instead of clipping the paste ID and timestamp.
 
 ## [0.20.0] - 2026-12-30
 

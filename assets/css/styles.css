@@ -146,6 +146,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 1rem;
 }
 
 .brand {
@@ -175,6 +176,24 @@ body {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+}
+
+.header-history-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex: 0 1 15rem;
+    min-width: 0;
+}
+
+.header-history-input {
+    min-width: 0;
+    height: 2.2rem;
+    padding: 0.35rem 0.6rem;
+}
+
+.header-history-load {
+    flex: 0 0 auto;
 }
 
 .header-new-paste-btn {
@@ -279,11 +298,6 @@ body {
     box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
 }
 
-.history-input-group {
-    display: flex;
-    gap: 0.5rem;
-}
-
 /* Editor */
 .editor-wrapper {
     border: 1px solid var(--border);
@@ -315,6 +329,8 @@ body {
     align-items: center;
     gap: 0.7rem;
     min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
 }
 
 .window-dots {
@@ -334,12 +350,12 @@ body {
 .window-dots span:nth-child(3) { background: rgba(34, 197, 94, 0.75); }
 
 .editor-status {
+    min-width: 0;
     color: var(--fg-muted);
     font-family: var(--font-mono);
     font-size: 0.78rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .editor-actions {
@@ -1248,13 +1264,6 @@ body {
     gap: 0.5rem;
 }
 
-.history-key-row {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    margin-bottom: 1rem;
-}
-
 .history-title {
     font-size: 1rem;
     font-weight: 700;
@@ -1275,6 +1284,75 @@ body {
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
+}
+
+.cli-info-box {
+    margin-top: 1.25rem;
+    margin-bottom: 1.25rem;
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-card);
+}
+
+.cli-info-box h2 {
+    margin-bottom: 0.9rem;
+    font-size: 1rem;
+}
+
+.cli-info-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.cli-info-grid h3 {
+    margin-bottom: 0.35rem;
+    font-size: 0.88rem;
+}
+
+.cli-info-grid p {
+    margin-bottom: 0.55rem;
+    color: var(--fg-muted);
+    font-size: 0.82rem;
+}
+
+.cli-command-label {
+    margin-top: 0.65rem;
+    margin-bottom: 0.3rem !important;
+    font-weight: 600;
+}
+
+.cli-command-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.45rem;
+}
+
+.cli-command {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 0.7rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--editor-bg);
+    color: var(--editor-fg);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.cli-copy-btn {
+    flex: 0 0 auto;
+    align-self: center;
+}
+
+.cli-command code {
+    font: inherit;
+    background: transparent;
 }
 
 .history-empty {
@@ -1474,6 +1552,27 @@ body {
 
 /* Responsive */
 @media (max-width: 700px) {
+    .cli-info-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .header-inner {
+        height: auto;
+        min-height: 4rem;
+        flex-wrap: wrap;
+        gap: 0.55rem 0.75rem;
+        padding-block: 0.55rem;
+    }
+
+    .header-history-controls {
+        order: 3;
+        flex: 1 0 100%;
+    }
+
+    .header-actions {
+        gap: 0.35rem;
+    }
+
     .toolbar {
         grid-template-columns: 1fr;
     }
