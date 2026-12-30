@@ -683,6 +683,34 @@ function getFullContent() {
     return getParts().join('');
 }
 
+function setPartSaveStatus(ref, state, message = '') {
+    const badge = ref?.statusBadge;
+    if (!badge) return;
+
+    badge.className = 'part-status-badge';
+    badge.removeAttribute('title');
+
+    if (!state) {
+        badge.hidden = true;
+        badge.textContent = '';
+        return;
+    }
+
+    badge.hidden = false;
+    if (state === 'saving') {
+        badge.classList.add('is-saving');
+        badge.textContent = 'Saving...';
+    } else if (state === 'saved') {
+        badge.classList.add('is-saved');
+        badge.textContent = '✓ Saved';
+        if (message) badge.title = message;
+    } else if (state === 'error') {
+        badge.classList.add('is-error');
+        badge.textContent = '✕ Failed';
+        if (message) badge.title = message;
+    }
+}
+
 function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
     const safeParts = parts.length > 0 ? parts : [''];
     elements.editorBlocks.innerHTML = '';
@@ -703,6 +731,10 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
         const actions = document.createElement('div');
         actions.className = 'editor-block-actions';
 
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'part-status-badge';
+        statusBadge.hidden = true;
+
         const sizeBadge = document.createElement('span');
         sizeBadge.className = 'part-size-badge';
         sizeBadge.textContent = `0 / ${MAX_VALUE_LENGTH}`;
@@ -712,6 +744,7 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
         copyPartBtn.className = 'btn-link';
         copyPartBtn.textContent = 'Copy';
 
+        actions.appendChild(statusBadge);
         actions.appendChild(sizeBadge);
         actions.appendChild(copyPartBtn);
 
@@ -766,7 +799,7 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
         block.appendChild(container);
         elements.editorBlocks.appendChild(block);
 
-        const ref = { block, preEl, codeEl, textarea, sizeBadge };
+        const ref = { block, preEl, codeEl, textarea, sizeBadge, statusBadge };
         blockRefs.push(ref);
 
         copyPartBtn.addEventListener('click', () => {
@@ -774,6 +807,7 @@ function renderEditorBlocks(parts, { focusIndex = -1, caretPos = -1 } = {}) {
         });
 
         textarea.addEventListener('input', () => {
+            setPartSaveStatus(ref, '');
             updateAllHighlights();
             updateSizeMeter({ autoSplitSingle: blockRefs.length === 1 });
         });
@@ -1578,10 +1612,14 @@ async function handleSave(e) {
             rootId = generateId();
             await updateValue(rootId, singleEncoded.encoded);
             savedParts = [content];
+            renderEditorBlocks(savedParts);
         } else {
             savedParts = await splitTextIntoChunks(name, content);
             const ids = generateUniqueIds(savedParts.length);
             rootId = ids[0];
+
+            renderEditorBlocks(savedParts);
+            blockRefs.forEach((ref) => setPartSaveStatus(ref, 'saving'));
 
             const encodedParts = await Promise.all(
                 savedParts.map((chunk, idx) => {
@@ -1590,18 +1628,32 @@ async function handleSave(e) {
                 })
             );
 
-            for (let i = 0; i < encodedParts.length; i++) {
-                if (encodedParts[i].encoded.length > MAX_VALUE_LENGTH) {
-                    throw new Error(`Part ${i + 1} exceeds ${MAX_VALUE_LENGTH} chars.`);
+            let failedCount = 0;
+            const uploadTasks = encodedParts.map(async (item, idx) => {
+                const ref = blockRefs[idx];
+                if (item.encoded.length > MAX_VALUE_LENGTH) {
+                    failedCount++;
+                    setPartSaveStatus(ref, 'error', `Exceeds ${MAX_VALUE_LENGTH} chars (${item.encoded.length})`);
+                    return;
                 }
-            }
+                try {
+                    await updateValue(ids[idx], item.encoded);
+                    setPartSaveStatus(ref, 'saved', `Saved as /${ids[idx]}`);
+                } catch (err) {
+                    failedCount++;
+                    setPartSaveStatus(ref, 'error', err.message || 'Save failed');
+                }
+            });
 
-            await Promise.all(
-                encodedParts.map((item, idx) => updateValue(ids[idx], item.encoded))
-            );
+            await Promise.all(uploadTasks);
+
+            if (failedCount > 0) {
+                elements.editorModeLabel.textContent = `Save incomplete (${savedParts.length - failedCount}/${savedParts.length} saved)`;
+                showToast(`Failed to save ${failedCount} of ${savedParts.length} parts.`, 'error');
+                return;
+            }
         }
 
-        renderEditorBlocks(savedParts);
         markEditorSaved();
         setUrlForPaste(rootId);
         showResultBar(rootId);
