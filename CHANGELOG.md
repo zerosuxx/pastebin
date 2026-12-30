@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Added separate per-part save progress and result indicators while keeping the editor in one field.
 
+## [0.20.5] - 2026-12-30
+
+### Fixed
+- Kept View Paste metadata inside the modal header beside the close button.
+- Showed the estimated multipart count and total encoded size in the editor meter before saving.
+
+## [0.20.6] - 2026-12-30
+
+### Fixed
+- Wrapped metadata in both the View Paste and Decode Value modal headers.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

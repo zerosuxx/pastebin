@@ -1121,6 +1121,15 @@ body {
     flex: 0 0 auto;
 }
 
+.modal-title-group .history-item-id {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .view-modal-command {
     width: 100%;
     display: flex;

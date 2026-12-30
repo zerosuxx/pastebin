@@ -946,8 +946,30 @@ async function updateSizeMeter({ autoSplitSingle = false } = {}) {
             const { length: len, rawLength, compressed } = await estimateEncodedLength(payload, 0, isEncrypted);
             if (seq !== meterSeq) return;
 
-            if (autoSplitSingle && len > MAX_VALUE_LENGTH) {
-                await resplitCurrentContent({ keepFocus: true });
+            elements.resplitBtn.hidden = true;
+            if (len > MAX_VALUE_LENGTH) {
+                const chunks = await splitTextIntoChunks(name, fullText, isEncrypted);
+                const results = await Promise.all(chunks.map((chunk, idx) => {
+                    const nextId = idx < chunks.length - 1 ? DUMMY_NEXT_ID : '';
+                    const payload = serializeMultiPart(idx, nextId, name, chunk, DUMMY_TS);
+                    return estimateEncodedLength(payload, idx, isEncrypted);
+                }));
+                if (seq !== meterSeq) return;
+
+                const totalEncoded = results.reduce((sum, item) => sum + item.length, 0);
+                const totalRaw = results.reduce((sum, item) => sum + item.rawLength, 0);
+                const maxCapacity = chunks.length * MAX_VALUE_LENGTH;
+                elements.meterFill.style.width = `${Math.min(100, (totalEncoded / maxCapacity) * 100)}%`;
+                elements.meterFill.className = 'meter-fill warning';
+                elements.sizeLabel.textContent = `${chunks.length} parts • ${totalEncoded} / ${maxCapacity}`;
+                elements.saveBtn.disabled = false;
+                if (totalRaw > 0) {
+                    const savedPct = Math.round((1 - totalEncoded / totalRaw) * 100);
+                    elements.compressionLabel.textContent = savedPct > 0 ? `-${savedPct}%` : 'deflate';
+                    elements.compressionLabel.hidden = false;
+                } else {
+                    elements.compressionLabel.hidden = true;
+                }
                 return;
             }
 
