@@ -390,10 +390,12 @@ async function fetchWithRetry(url, options = {}, maxRetries = API_MAX_RETRIES) {
     throw lastError || new Error('Request failed');
 }
 
+function buildGetValueUrl(itemKey) {
+    return `${API_BASE}/GetValue/${encodeURIComponent(APP_KEY)}/${encodeURIComponent(itemKey)}`;
+}
+
 async function getValue(itemKey) {
-    const res = await fetchWithRetry(
-        `${API_BASE}/GetValue/${encodeURIComponent(APP_KEY)}/${encodeURIComponent(itemKey)}`
-    );
+    const res = await fetchWithRetry(buildGetValueUrl(itemKey));
     if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
     }
@@ -979,6 +981,7 @@ const QR_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="
 const VIEW_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
 const LOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
 const TRASH_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
+const DB_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>`;
 
 let activeQrUrl = '';
 let activeViewPaste = null;
@@ -1565,6 +1568,16 @@ function renderHistory(historyKey) {
             openQrModal(buildPasteUrl(id), name || id);
         });
 
+        const apiUrlBtn = document.createElement('button');
+        apiUrlBtn.type = 'button';
+        apiUrlBtn.className = 'history-item-qr';
+        apiUrlBtn.innerHTML = DB_ICON_SVG;
+        apiUrlBtn.title = `Copy KeyValue API URL for /${id}`;
+        apiUrlBtn.setAttribute('aria-label', `Copy KeyValue API URL for /${id}`);
+        apiUrlBtn.addEventListener('click', () => {
+            copyToClipboard(buildGetValueUrl(id), `KeyValue API URL copied for /${id}.`);
+        });
+
         const deleteRemoteBtn = document.createElement('button');
         deleteRemoteBtn.type = 'button';
         deleteRemoteBtn.className = 'history-item-delete';
@@ -1584,6 +1597,7 @@ function renderHistory(historyKey) {
         actionsWrap.appendChild(viewBtn);
         actionsWrap.appendChild(loadBtn);
         actionsWrap.appendChild(qrBtn);
+        actionsWrap.appendChild(apiUrlBtn);
         actionsWrap.appendChild(deleteRemoteBtn);
         actionsWrap.appendChild(removeBtn);
 
@@ -1809,8 +1823,7 @@ elements.copyHistoryUrlBtn.addEventListener('click', () => {
         elements.historyKeyInput.focus();
         return;
     }
-    const url = `${API_BASE}/GetValue/${encodeURIComponent(APP_KEY)}/${encodeURIComponent(key)}`;
-    copyToClipboard(url, 'KeyValue API URL copied to clipboard.');
+    copyToClipboard(buildGetValueUrl(key), 'KeyValue API URL copied to clipboard.');
 });
 elements.historyKeyInput.addEventListener('input', () => {
     persistHistoryKey(elements.historyKeyInput.value.trim());
