@@ -75,6 +75,40 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
+SELECTED_RUNTIME="${PASTEBIN_RUNTIME:-}"
+if [ -n "$SELECTED_RUNTIME" ]; then
+    case "$SELECTED_RUNTIME" in
+        node)
+            if ! command -v node >/dev/null 2>&1; then
+                echo "Error: requested runtime 'node' is not available." >&2
+                exit 1
+            fi
+            ;;
+        python|python3)
+            SELECTED_RUNTIME="python"
+            if ! command -v python3 >/dev/null 2>&1; then
+                echo "Error: requested runtime 'python' (python3) is not available." >&2
+                exit 1
+            fi
+            ;;
+        sh)
+            ;;
+        *)
+            echo "Error: invalid PASTEBIN_RUNTIME '$SELECTED_RUNTIME'. Expected: node, python, or sh." >&2
+            exit 1
+            ;;
+    esac
+else
+    if command -v node >/dev/null 2>&1; then
+        SELECTED_RUNTIME="node"
+    elif command -v python3 >/dev/null 2>&1; then
+        SELECTED_RUNTIME="python"
+    else
+        SELECTED_RUNTIME="sh"
+    fi
+fi
+echo "Using runtime: ${SELECTED_RUNTIME}" >&2
+
 APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/core.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 if [ -z "$APP_KEY" ]; then
     APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
@@ -91,8 +125,8 @@ if [ -z "$APP_KEY" ]; then
     exit 1
 fi
 
-if command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
-    if command -v node >/dev/null 2>&1; then
+if [ "$SELECTED_RUNTIME" != "python" ]; then
+    if [ "$SELECTED_RUNTIME" = "node" ]; then
         TMP_DIR=$(mktemp -d)
         trap 'rm -rf "$TMP_DIR"; if [ -n "$COPY_INPUT_FILE" ]; then rm -f "$COPY_INPUT_FILE"; fi' EXIT
         if ! curl -fsSL "${BASE_URL}/assets/js/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then

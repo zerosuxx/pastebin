@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-31
+
+### Added
+- Added a browser-based GitHub Contents API proof-of-concept page (`gh.html`) supporting repo auto-resolution from token, file read/commit, and automatic branch creation on missing branch `404` responses.
+- Added a portable Bash 3.2+ `configure` script to create and update `~/.config/pastebin/config.json` (`provider`, `auth_type`, `token`) with `0600` permissions.
+- Added `PASTEBIN_RUNTIME` environment variable override (`node`, `python`, `sh`) and `stderr` runtime logging (`Using runtime: <runtime>`) to `copy` and `paste`.
+
+### Tests
+- Added integration test coverage for runtime `stderr` logging, `PASTEBIN_RUNTIME` overrides, and the `configure` script.
+
 ## [0.22.2] - 2026-12-31
 
 ### Changed

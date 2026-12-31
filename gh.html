@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub Storage Test — Pastebin</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
+    <link rel="stylesheet" href="assets/css/styles.css">
+    <style>
+        .gh-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+        }
+        @media (max-width: 640px) {
+            .gh-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .gh-textarea {
+            width: 100%;
+            min-height: 220px;
+            padding: 0.9rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--editor-bg);
+            color: var(--editor-fg);
+            font-family: var(--font-mono);
+            font-size: 0.88rem;
+            line-height: 1.6;
+            resize: vertical;
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .gh-textarea:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+        }
+        .gh-repo-meta {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            padding: 0.65rem 0.9rem;
+            border-radius: var(--radius);
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            font-family: var(--font-mono);
+            font-size: 0.84rem;
+            color: var(--fg-muted);
+        }
+        .gh-repo-meta strong {
+            color: var(--fg);
+        }
+        .gh-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+        .gh-result {
+            margin-top: 0.5rem;
+            padding: 1rem;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            background: var(--editor-bg);
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            max-height: 360px;
+            overflow: auto;
+        }
+        .gh-result.is-ok {
+            border-color: rgba(34, 197, 94, 0.45);
+        }
+        .gh-result.is-err {
+            border-color: rgba(239, 68, 68, 0.5);
+        }
+        .gh-status-line {
+            font-size: 0.84rem;
+            font-family: var(--font-mono);
+            margin-bottom: 0.4rem;
+        }
+        .gh-status-line.is-ok { color: var(--success); }
+        .gh-status-line.is-err { color: var(--danger); }
+        .gh-status-line a {
+            color: var(--accent);
+            text-decoration: underline;
+        }
+        .gh-note {
+            font-size: 0.78rem;
+            color: var(--fg-subtle);
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-glow" aria-hidden="true"></div>
+
+    <div class="page-wrapper">
+        <header class="header">
+            <div class="container header-inner">
+                <a href="/" class="brand">
+                    <span class="brand-icon">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="16 18 22 12 16 6"></polyline>
+                            <polyline points="8 6 2 12 8 18"></polyline>
+                        </svg>
+                    </span>
+                    <span class="brand-title">Pastebin · GitHub Storage POC</span>
+                </a>
+                <div class="header-actions">
+                    <button type="button" class="icon-btn" id="theme-toggle-btn" title="Toggle theme" aria-label="Toggle theme">
+                        <svg id="theme-icon-sun" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="5"></circle>
+                            <line x1="12" y1="1" x2="12" y2="3"></line>
+                            <line x1="12" y1="21" x2="12" y2="23"></line>
+                            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                            <line x1="1" y1="12" x2="3" y2="12"></line>
+                            <line x1="21" y1="12" x2="23" y2="12"></line>
+                            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                        </svg>
+                        <svg id="theme-icon-moon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="container main-content">
+            <section class="card">
+                <form id="gh-form" class="paste-form" autocomplete="off">
+                    <div class="gh-repo-meta">
+                        <span>Target repository: <strong id="gh-repo-display">pastebin-storage-private</strong></span>
+                        <span class="gh-note">Token is kept only in memory (never stored).</span>
+                    </div>
+
+                    <div class="gh-grid">
+                        <div class="field">
+                            <label for="gh-branch" class="field-label">Branch</label>
+                            <input
+                                type="text"
+                                id="gh-branch"
+                                class="input"
+                                value="main"
+                                placeholder="main"
+                                required
+                            >
+                        </div>
+
+                        <div class="field">
+                            <label for="gh-token" class="field-label">GitHub Token (PAT)</label>
+                            <input
+                                type="password"
+                                id="gh-token"
+                                class="input"
+                                placeholder="github_pat_... or ghp_..."
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="gh-name" class="field-label">Name (file path)</label>
+                        <input
+                            type="text"
+                            id="gh-name"
+                            class="input"
+                            placeholder="e.g. test.txt or pastes/hello.txt"
+                            required
+                        >
+                    </div>
+
+                    <div class="field">
+                        <label for="gh-content" class="field-label">Content</label>
+                        <textarea
+                            id="gh-content"
+                            class="gh-textarea"
+                            placeholder="Enter file content to commit..."
+                            required
+                        ></textarea>
+                    </div>
+
+                    <div class="gh-actions">
+                        <button type="button" id="gh-create-branch-btn" class="btn btn-secondary">Create Branch</button>
+                        <button type="button" id="gh-read-btn" class="btn btn-secondary">Load (GET)</button>
+                        <button type="submit" id="gh-commit-btn" class="btn btn-primary">Commit (PUT)</button>
+                    </div>
+                </form>
+
+                <div id="gh-output" hidden>
+                    <div id="gh-status-line" class="gh-status-line"></div>
+                    <pre id="gh-result" class="gh-result"></pre>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        const GH_REPO = 'pastebin-storage-private';
+        const GH_API_BASE = 'https://api.github.com';
+        const resolvedRepoCache = new Map(); // token -> { ok, fullName, defaultBranch }
+
+        const form = document.getElementById('gh-form');
+        const repoDisplayEl = document.getElementById('gh-repo-display');
+        const branchInput = document.getElementById('gh-branch');
+        const tokenInput = document.getElementById('gh-token');
+        const nameInput = document.getElementById('gh-name');
+        const contentInput = document.getElementById('gh-content');
+        const createBranchBtn = document.getElementById('gh-create-branch-btn');
+        const readBtn = document.getElementById('gh-read-btn');
+        const commitBtn = document.getElementById('gh-commit-btn');
+        const outputEl = document.getElementById('gh-output');
+        const statusLineEl = document.getElementById('gh-status-line');
+        const resultEl = document.getElementById('gh-result');
+        const themeToggleBtn = document.getElementById('theme-toggle-btn');
+
+        themeToggleBtn.addEventListener('click', () => {
+            const html = document.documentElement;
+            html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+        });
+
+        function utf8ToBase64(str) {
+            const bytes = new TextEncoder().encode(str);
+            let binary = '';
+            const chunkSize = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+                binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+            }
+            return btoa(binary);
+        }
+
+        function base64ToUtf8(b64) {
+            const clean = b64.replace(/\s+/g, '');
+            const binary = atob(clean);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return new TextDecoder().decode(bytes);
+        }
+
+        function encodeRepoPath(path) {
+            return path
+                .replace(/^\/+/, '')
+                .split('/')
+                .map((seg) => encodeURIComponent(seg))
+                .join('/');
+        }
+
+        function getHeaders(token) {
+            return {
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+                'Content-Type': 'application/json',
+            };
+        }
+
+        function showResult(ok, statusText, payload, linkUrl) {
+            outputEl.hidden = false;
+            statusLineEl.className = `gh-status-line ${ok ? 'is-ok' : 'is-err'}`;
+            statusLineEl.textContent = statusText + ' ';
+            if (linkUrl) {
+                const a = document.createElement('a');
+                a.href = linkUrl;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.textContent = 'View on GitHub';
+                statusLineEl.appendChild(a);
+            }
+            resultEl.className = `gh-result ${ok ? 'is-ok' : 'is-err'}`;
+            resultEl.textContent = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+        }
+
+        function setBusy(busy) {
+            createBranchBtn.disabled = busy;
+            readBtn.disabled = busy;
+            commitBtn.disabled = busy;
+        }
+
+        async function resolveRepo(token) {
+            if (resolvedRepoCache.has(token)) {
+                return resolvedRepoCache.get(token);
+            }
+
+            const headers = getHeaders(token);
+
+            // 1. Try authenticated user's own account first
+            const userRes = await fetch(`${GH_API_BASE}/user`, { method: 'GET', headers });
+            const userData = await userRes.json().catch(() => ({}));
+            if (!userRes.ok) {
+                return { ok: false, error: `GET /user failed (${userRes.status} ${userRes.statusText})`, data: userData };
+            }
+
+            if (userData.login) {
+                const candidate = `${userData.login}/${GH_REPO}`;
+                const repoRes = await fetch(`${GH_API_BASE}/repos/${candidate}`, { method: 'GET', headers });
+                if (repoRes.ok) {
+                    const repoData = await repoRes.json().catch(() => ({}));
+                    const resolved = {
+                        ok: true,
+                        fullName: repoData.full_name || candidate,
+                        defaultBranch: repoData.default_branch || 'main',
+                    };
+                    resolvedRepoCache.set(token, resolved);
+                    repoDisplayEl.textContent = resolved.fullName;
+                    return resolved;
+                }
+            }
+
+            // 2. Fallback: search accessible repos (e.g. org or collaborator repo)
+            const target = GH_REPO.toLowerCase();
+            for (let page = 1; page <= 5; page++) {
+                const listRes = await fetch(`${GH_API_BASE}/user/repos?per_page=100&page=${page}`, { method: 'GET', headers });
+                const listData = await listRes.json().catch(() => []);
+                if (!listRes.ok) {
+                    return { ok: false, error: `GET /user/repos failed (${listRes.status} ${listRes.statusText})`, data: listData };
+                }
+                if (!Array.isArray(listData) || listData.length === 0) break;
+
+                const match = listData.find((r) => r.name && r.name.toLowerCase() === target);
+                if (match) {
+                    const resolved = {
+                        ok: true,
+                        fullName: match.full_name,
+                        defaultBranch: match.default_branch || 'main',
+                    };
+                    resolvedRepoCache.set(token, resolved);
+                    repoDisplayEl.textContent = resolved.fullName;
+                    return resolved;
+                }
+                if (listData.length < 100) break;
+            }
+
+            return {
+                ok: false,
+                error: `Repository '${GH_REPO}' was not found for this token.`,
+                data: { login: userData.login || null, repo: GH_REPO },
+            };
+        }
+
+        async function createBranch(repoInfo, branch, token) {
+            const baseBranch = repoInfo.defaultBranch || 'main';
+
+            // 1. Get base branch commit SHA
+            const refRes = await fetch(
+                `${GH_API_BASE}/repos/${repoInfo.fullName}/git/ref/heads/${encodeRepoPath(baseBranch)}`,
+                { method: 'GET', headers: getHeaders(token) }
+            );
+            const refData = await refRes.json().catch(() => ({}));
+            if (!refRes.ok || !refData.object?.sha) {
+                return {
+                    ok: false,
+                    error: `GET base ref '${baseBranch}' failed (${refRes.status} ${refRes.statusText}). If the repo is empty, create an initial commit first.`,
+                    data: refData,
+                };
+            }
+
+            // 2. Create new branch ref
+            const createRes = await fetch(`${GH_API_BASE}/repos/${repoInfo.fullName}/git/refs`, {
+                method: 'POST',
+                headers: getHeaders(token),
+                body: JSON.stringify({
+                    ref: `refs/heads/${branch}`,
+                    sha: refData.object.sha,
+                }),
+            });
+            const createData = await createRes.json().catch(() => ({}));
+            if (!createRes.ok) {
+                return {
+                    ok: false,
+                    error: `Create branch '${branch}' failed (${createRes.status} ${createRes.statusText})`,
+                    data: createData,
+                };
+            }
+
+            return { ok: true, baseBranch, baseSha: refData.object.sha, data: createData };
+        }
+
+        function isBranchNotFound(status, data) {
+            return status === 404 && typeof data?.message === 'string' && /^Branch .+ not found$/i.test(data.message);
+        }
+
+        createBranchBtn.addEventListener('click', async () => {
+            const branch = branchInput.value.trim();
+            const token = tokenInput.value.trim();
+
+            if (!branch || !token) {
+                showResult(false, 'Validation error: branch and token are required.', '');
+                return;
+            }
+
+            setBusy(true);
+            try {
+                const repoInfo = await resolveRepo(token);
+                if (!repoInfo.ok) {
+                    showResult(false, repoInfo.error, repoInfo.data);
+                    return;
+                }
+                const result = await createBranch(repoInfo, branch, token);
+                if (!result.ok) {
+                    showResult(false, result.error, result.data);
+                    return;
+                }
+                showResult(
+                    true,
+                    `Branch '${branch}' created from '${result.baseBranch}' (${result.baseSha.slice(0, 7)})`,
+                    result.data,
+                    `https://github.com/${repoInfo.fullName}/tree/${encodeRepoPath(branch)}`
+                );
+            } catch (err) {
+                showResult(false, 'Network/CORS error during branch creation', String(err));
+            } finally {
+                setBusy(false);
+            }
+        });
+
+        async function fetchExistingFile(fullName, path, branch, token) {
+            const url = `${GH_API_BASE}/repos/${fullName}/contents/${encodeRepoPath(path)}?ref=${encodeURIComponent(branch)}`;
+            const res = await fetch(url, {
+                method: 'GET',
+                headers: getHeaders(token),
+            });
+            const data = await res.json().catch(() => ({}));
+            return { res, data };
+        }
+
+        readBtn.addEventListener('click', async () => {
+            const branch = branchInput.value.trim();
+            const token = tokenInput.value.trim();
+            const name = nameInput.value.trim();
+
+            if (!branch || !token || !name) {
+                showResult(false, 'Validation error: branch, token, and name are required.', '');
+                return;
+            }
+
+            setBusy(true);
+            try {
+                const repoInfo = await resolveRepo(token);
+                if (!repoInfo.ok) {
+                    showResult(false, repoInfo.error, repoInfo.data);
+                    return;
+                }
+                const { res, data } = await fetchExistingFile(repoInfo.fullName, name, branch, token);
+                if (!res.ok) {
+                    showResult(false, `GET failed (${res.status} ${res.statusText})`, data);
+                    return;
+                }
+                if (data.content) {
+                    contentInput.value = base64ToUtf8(data.content);
+                }
+                showResult(
+                    true,
+                    `GET OK (${res.status}) · sha: ${data.sha || 'n/a'}`,
+                    { name: data.name, path: data.path, sha: data.sha, size: data.size, encoding: data.encoding },
+                    data.html_url
+                );
+            } catch (err) {
+                showResult(false, 'Network/CORS error during GET', String(err));
+            } finally {
+                setBusy(false);
+            }
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const branch = branchInput.value.trim();
+            const token = tokenInput.value.trim();
+            const name = nameInput.value.trim();
+            const content = contentInput.value;
+
+            if (!branch || !token || !name) {
+                showResult(false, 'Validation error: branch, token, and name are required.', '');
+                return;
+            }
+
+            setBusy(true);
+            try {
+                const repoInfo = await resolveRepo(token);
+                if (!repoInfo.ok) {
+                    showResult(false, repoInfo.error, repoInfo.data);
+                    return;
+                }
+
+                async function commitFile(targetBranch) {
+                    let existingSha = undefined;
+                    const check = await fetchExistingFile(repoInfo.fullName, name, targetBranch, token);
+                    if (check.res.ok && check.data.sha) {
+                        existingSha = check.data.sha;
+                    } else if (check.res.status !== 404) {
+                        return { ok: false, stage: 'Pre-check GET', res: check.res, data: check.data };
+                    }
+
+                    const body = {
+                        message: `${existingSha ? 'Update' : 'Create'} ${name}`,
+                        content: utf8ToBase64(content),
+                        branch: targetBranch,
+                    };
+                    if (existingSha) {
+                        body.sha = existingSha;
+                    }
+
+                    const url = `${GH_API_BASE}/repos/${repoInfo.fullName}/contents/${encodeRepoPath(name)}`;
+                    const res = await fetch(url, {
+                        method: 'PUT',
+                        headers: getHeaders(token),
+                        body: JSON.stringify(body),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    return { ok: res.ok, stage: 'PUT', existingSha, res, data };
+                }
+
+                let branchAutoCreated = false;
+                let commitResult = await commitFile(branch);
+
+                if (!commitResult.ok && commitResult.stage === 'PUT' && isBranchNotFound(commitResult.res.status, commitResult.data)) {
+                    const created = await createBranch(repoInfo, branch, token);
+                    if (!created.ok) {
+                        showResult(false, created.error, created.data);
+                        return;
+                    }
+                    branchAutoCreated = true;
+                    commitResult = await commitFile(branch);
+                }
+
+                if (!commitResult.ok) {
+                    showResult(false, `${commitResult.stage} failed (${commitResult.res.status} ${commitResult.res.statusText})`, commitResult.data);
+                    return;
+                }
+
+                const prefix = branchAutoCreated ? `Branch '${branch}' auto-created · ` : '';
+                showResult(
+                    true,
+                    `${prefix}Committed (${commitResult.res.status}) · ${commitResult.existingSha ? 'updated' : 'created'} · commit: ${commitResult.data.commit?.sha?.slice(0, 7) || 'n/a'}`,
+                    commitResult.data,
+                    commitResult.data.content?.html_url
+                );
+            } catch (err) {
+                showResult(false, 'Network/CORS error during PUT', String(err));
+            } finally {
+                setBusy(false);
+            }
+        });
+    </script>
+</body>
+</html>

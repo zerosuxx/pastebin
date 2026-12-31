@@ -428,6 +428,75 @@ async function runTests() {
             pass('sh: rejects encrypted paste cleanly');
         }
 
+        // 4. Runtime stderr logging and PASTEBIN_RUNTIME override
+        {
+            const rcNode = await runScript(COPY_SCRIPT, ['', 'rt-node.txt'], { input: 'rt test\n', env: { ...envs.node, PASTEBIN_RUNTIME: 'node' } });
+            assert.strictEqual(rcNode.status, 0, `PASTEBIN_RUNTIME=node copy failed: ${rcNode.stderr}`);
+            assert.match(rcNode.stderr, /Using runtime: node/);
+            const rtNodeId = JSON.parse(rcNode.stdout).id;
+
+            const rpNode = await runScript(PASTE_SCRIPT, [rtNodeId], { env: { ...envs.node, PASTEBIN_RUNTIME: 'node' } });
+            assert.strictEqual(rpNode.status, 0, `PASTEBIN_RUNTIME=node paste failed: ${rpNode.stderr}`);
+            assert.match(rpNode.stderr, /Using runtime: node/);
+
+            const rpPy = await runScript(PASTE_SCRIPT, [rtNodeId], { env: { ...envs.python3, PASTEBIN_RUNTIME: 'python' } });
+            assert.strictEqual(rpPy.status, 0, `PASTEBIN_RUNTIME=python paste failed: ${rpPy.stderr}`);
+            assert.match(rpPy.stderr, /Using runtime: python/);
+
+            const rpSh = await runScript(PASTE_SCRIPT, [rtNodeId], { env: { ...envs.sh, PASTEBIN_RUNTIME: 'sh' } });
+            assert.strictEqual(rpSh.status, 0, `PASTEBIN_RUNTIME=sh paste failed: ${rpSh.stderr}`);
+            assert.match(rpSh.stderr, /Using runtime: sh/);
+
+            const badRt = await runScript(PASTE_SCRIPT, [rtNodeId], { env: { ...envs.node, PASTEBIN_RUNTIME: 'ruby' } });
+            assert.notStrictEqual(badRt.status, 0, 'invalid PASTEBIN_RUNTIME should fail');
+            assert.match(badRt.stderr, /invalid PASTEBIN_RUNTIME/i);
+
+            const missingRt = await runScript(PASTE_SCRIPT, [rtNodeId], { env: { ...envs.sh, PASTEBIN_RUNTIME: 'node' } });
+            assert.notStrictEqual(missingRt.status, 0, 'unavailable PASTEBIN_RUNTIME should fail');
+            assert.match(missingRt.stderr, /not available/i);
+            pass('runtime: stderr logging & PASTEBIN_RUNTIME override');
+        }
+
+        // 5. configure script (defaults, existing config, chmod 600)
+        {
+            const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-test-home-'));
+            const configPath = path.join(tmpHome, '.config', 'pastebin', 'config.json');
+            const configurePath = path.join(ROOT_DIR, 'configure');
+            try {
+                const run1 = spawnSync('bash', [configurePath], {
+                    env: { ...process.env, HOME: tmpHome },
+                    input: '\n',
+                    encoding: 'utf8',
+                });
+                assert.strictEqual(run1.status, 0, `configure defaults failed: ${run1.stderr}`);
+                const cfg1 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                assert.deepStrictEqual(cfg1, { provider: 'keyvalue', auth_type: 'gh-auth', token: '' });
+                const mode = fs.statSync(configPath).mode & 0o777;
+                assert.strictEqual(mode, 0o600, `expected config.json mode 0600, got ${mode.toString(8)}`);
+
+                const run2 = spawnSync('bash', [configurePath], {
+                    env: { ...process.env, HOME: tmpHome },
+                    input: 'github\ngh-token\nghp_testtoken123\n',
+                    encoding: 'utf8',
+                });
+                assert.strictEqual(run2.status, 0, `configure github failed: ${run2.stderr}`);
+                const cfg2 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                assert.deepStrictEqual(cfg2, { provider: 'github', auth_type: 'gh-token', token: 'ghp_testtoken123' });
+
+                const run3 = spawnSync('bash', [configurePath], {
+                    env: { ...process.env, HOME: tmpHome },
+                    input: '\n\n\n',
+                    encoding: 'utf8',
+                });
+                assert.strictEqual(run3.status, 0, `configure preserve defaults failed: ${run3.stderr}`);
+                const cfg3 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                assert.deepStrictEqual(cfg3, cfg2);
+                pass('configure: creates, updates, preserves defaults (0600)');
+            } finally {
+                fs.rmSync(tmpHome, { recursive: true, force: true });
+            }
+        }
+
         console.log(`\nAll ${passed.length} integration checks passed!`);
     } finally {
         server.close();

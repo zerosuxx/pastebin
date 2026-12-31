@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+set -eu
+
+CONFIG_DIR="$HOME/.config/pastebin"
+CONFIG_FILE="$CONFIG_DIR/config.json"
+
+DEFAULT_PROVIDER="keyvalue"
+DEFAULT_AUTH_TYPE="gh-auth"
+DEFAULT_TOKEN=""
+
+json_escape() {
+  local s="$1"
+  local out=""
+  local i ch
+  local len="${#s}"
+  for ((i = 0; i < len; i++)); do
+    ch="${s:i:1}"
+    case "$ch" in
+      \\) out="${out}\\\\" ;;
+      \") out="${out}\\\"" ;;
+      $'\t') out="${out}\\t" ;;
+      $'\r') out="${out}\\r" ;;
+      $'\n') out="${out}\\n" ;;
+      *) out="${out}${ch}" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+read_json_field() {
+  local file="$1"
+  local key="$2"
+  if [ ! -f "$file" ]; then
+    return 0
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$file" "$key" <<'PYEOF' 2>/dev/null || true
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict):
+        val = data.get(sys.argv[2], "")
+        if val is not None:
+            sys.stdout.write(str(val))
+except Exception:
+    pass
+PYEOF
+    return 0
+  fi
+
+  if command -v node >/dev/null 2>&1; then
+    node -e '
+      const fs = require("fs");
+      try {
+        const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        if (data && typeof data === "object" && data[process.argv[2]] != null) {
+          process.stdout.write(String(data[process.argv[2]]));
+        }
+      } catch (_) {}
+    ' "$file" "$key" 2>/dev/null || true
+    return 0
+  fi
+
+  # Pure awk fallback when python3 and node are unavailable
+  awk -v key="$key" '
+    BEGIN { content = "" }
+    { content = content (NR > 1 ? "\n" : "") $0 }
+    END {
+      pattern = "\"" key "\"[ \t\r\n]*:[ \t\r\n]*\""
+      if (match(content, pattern)) {
+        rest = substr(content, RSTART + RLENGTH)
+        out = ""
+        i = 1
+        len = length(rest)
+        while (i <= len) {
+          c = substr(rest, i, 1)
+          if (c == "\\") {
+            if (i < len) {
+              n = substr(rest, i + 1, 1)
+              if (n == "\"" || n == "\\" || n == "/") out = out n
+              else if (n == "n") out = out "\n"
+              else if (n == "r") out = out "\r"
+              else if (n == "t") out = out "\t"
+              else out = out "\\" n
+              i += 2
+            } else {
+              break
+            }
+          } else if (c == "\"") {
+            break
+          } else {
+            out = out c
+            i++
+          }
+        }
+        printf "%s", out
+      }
+    }
+  ' "$file" 2>/dev/null || true
+}
+
+existing_provider=""
+existing_auth_type=""
+existing_token=""
+
+if [ -f "$CONFIG_FILE" ]; then
+  existing_provider="$(read_json_field "$CONFIG_FILE" "provider")"
+  existing_auth_type="$(read_json_field "$CONFIG_FILE" "auth_type")"
+  existing_token="$(read_json_field "$CONFIG_FILE" "token")"
+  printf 'Found existing config at %s\n' "$CONFIG_FILE"
+else
+  printf 'Creating new config at %s\n' "$CONFIG_FILE"
+fi
+
+if [ "$existing_provider" = "keyvalue" ] || [ "$existing_provider" = "github" ]; then
+  default_provider="$existing_provider"
+else
+  default_provider="$DEFAULT_PROVIDER"
+fi
+
+if [ "$existing_auth_type" = "gh-auth" ] || [ "$existing_auth_type" = "gh-token" ]; then
+  default_auth_type="$existing_auth_type"
+else
+  default_auth_type="$DEFAULT_AUTH_TYPE"
+fi
+
+default_token="$existing_token"
+
+# Prompt for provider
+while true; do
+  printf 'Provider (keyvalue/github) [%s]: ' "$default_provider"
+  IFS= read -r input_provider || input_provider=""
+  if [ -z "$input_provider" ]; then
+    provider="$default_provider"
+  else
+    provider="$input_provider"
+  fi
+
+  case "$provider" in
+    keyvalue|github)
+      break
+      ;;
+    *)
+      printf 'Invalid provider "%s". Please enter "keyvalue" or "github".\n' "$provider"
+      ;;
+  esac
+done
+
+auth_type="$default_auth_type"
+token="$default_token"
+
+if [ "$provider" = "github" ]; then
+  # Prompt for auth_type
+  while true; do
+    printf 'Auth type (gh-auth/gh-token) [%s]: ' "$default_auth_type"
+    IFS= read -r input_auth_type || input_auth_type=""
+    if [ -z "$input_auth_type" ]; then
+      auth_type="$default_auth_type"
+    else
+      auth_type="$input_auth_type"
+    fi
+
+    case "$auth_type" in
+      gh-auth|gh-token)
+        break
+        ;;
+      *)
+        printf 'Invalid auth type "%s". Please enter "gh-auth" or "gh-token".\n' "$auth_type"
+        ;;
+    esac
+  done
+
+  if [ "$auth_type" = "gh-token" ]; then
+    if [ -n "$default_token" ]; then
+      printf 'GitHub token (already set; press Enter to keep): '
+    else
+      printf 'GitHub token (leave empty for none): '
+    fi
+    IFS= read -r -s input_token || input_token=""
+    printf '\n'
+    if [ -z "$input_token" ]; then
+      token="$default_token"
+    else
+      token="$input_token"
+    fi
+  else
+    if [ -n "$default_token" ]; then
+      printf 'Auth type is gh-auth; clearing stored token.\n'
+    fi
+    token=""
+  fi
+fi
+
+mkdir -p "$CONFIG_DIR"
+umask 077
+
+escaped_provider="$(json_escape "$provider")"
+escaped_auth_type="$(json_escape "$auth_type")"
+escaped_token="$(json_escape "$token")"
+
+cat > "$CONFIG_FILE" <<EOF
+{
+  "provider": "${escaped_provider}",
+  "auth_type": "${escaped_auth_type}",
+  "token": "${escaped_token}"
+}
+EOF
+
+chmod 600 "$CONFIG_FILE"
+
+printf '\nSaved configuration to %s (permissions 600).\n' "$CONFIG_FILE"
+printf '  provider:  %s\n' "$provider"
+if [ "$provider" = "github" ]; then
+  printf '  auth_type: %s\n' "$auth_type"
+  if [ "$auth_type" = "gh-token" ]; then
+    if [ -n "$token" ]; then
+      printf '  token:     (set)\n'
+    else
+      printf '  token:     (empty)\n'
+    fi
+  fi
+fi
