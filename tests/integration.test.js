@@ -1,6 +1,7 @@
 const assert = require('assert');
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
+if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -71,7 +72,7 @@ function createRestrictedBin(excludeNames) {
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-test-bin-'));
     const needed = [
         'sh', 'curl', 'python3', 'node', 'base64', 'tr', 'sed', 'head', 'cat',
-        'cp', 'rm', 'mktemp', 'wc', 'dd', 'cut', 'date', 'grep', 'sleep', 'env', 'printf',
+        'cp', 'rm', 'mktemp', 'wc', 'dd', 'cut', 'date', 'grep', 'sleep', 'env', 'printf', 'stty', 'od', 'tail', 'mv',
     ];
     for (const name of needed) {
         if (excludeNames.includes(name)) continue;
@@ -116,6 +117,76 @@ function runScript(scriptPath, args, { input = '', env = {} } = {}) {
     });
 }
 
+function runPipedCopyWithTty(scriptPath, env, ttyInput = 'interactive paste input\n\x04') {
+    const pythonPath = findBinary('python3');
+    const helper = String.raw`
+import os, pty, select, signal, sys, time
+script_path = sys.argv[1]
+tty_input = __import__('base64').b64decode(sys.argv[2])
+read_fd, write_fd = os.pipe()
+pid, tty_fd = pty.fork()
+if pid == 0:
+    os.close(write_fd)
+    os.dup2(read_fd, 0)
+    if read_fd != 0:
+        os.close(read_fd)
+    os.execvpe('sh', ['sh'], os.environ)
+os.close(read_fd)
+with open(script_path, 'rb') as script:
+    os.write(write_fd, script.read())
+os.close(write_fd)
+output = bytearray()
+deadline = time.time() + 15
+status = None
+sent_input = False
+while time.time() < deadline:
+    ready, _, _ = select.select([tty_fd], [], [], 0.1)
+    if ready:
+        try:
+            chunk = os.read(tty_fd, 65536)
+            if chunk:
+                output.extend(chunk)
+                if not sent_input and b'Enter content (' in output:
+                    time.sleep(0.05)
+                    os.write(tty_fd, tty_input)
+                    sent_input = True
+        except OSError:
+            pass
+    waited, child_status = os.waitpid(pid, os.WNOHANG)
+    if waited:
+        status = child_status
+        break
+if status is None:
+    os.kill(pid, signal.SIGKILL)
+    _, status = os.waitpid(pid, 0)
+    print(output.decode(errors='replace'))
+    sys.exit(124)
+try:
+    while True:
+        chunk = os.read(tty_fd, 65536)
+        if not chunk:
+            break
+        output.extend(chunk)
+except OSError:
+    pass
+print(output.decode(errors='replace'))
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+    return new Promise((resolve, reject) => {
+        const encodedInput = Buffer.from(ttyInput, 'utf8').toString('base64');
+        const child = spawn(pythonPath, ['-c', helper, scriptPath, encodedInput], {
+            env: { ...process.env, ...env },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+        child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+        child.on('error', reject);
+        child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+}
+
 function hasPythonCryptography() {
     const res = spawnSync('python3', ['-c', 'import cryptography'], { encoding: 'utf8' });
     return res.status === 0;
@@ -151,10 +222,11 @@ async function runTests() {
     const core = require(CORE_PATH);
 
     const nodeOnlyBin = createRestrictedBin(['python3']);
+    const pythonOnlyBin = createRestrictedBin(['node']);
     const shOnlyBin = createRestrictedBin(['python3', 'node']);
 
     const envs = {
-        python3: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase },
+        python3: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase, PATH: pythonOnlyBin },
         node: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase, PATH: nodeOnlyBin },
         sh: { PB_BASE_URL: baseUrl, PB_API_BASE: apiBase, PATH: shOnlyBin },
     };
@@ -186,6 +258,23 @@ async function runTests() {
             assert.strictEqual(p1.status, 0, `python3 paste failed: ${p1.stderr}`);
             assert.strictEqual(p1.stdout, shortText);
             pass('python3: single copy/paste');
+
+            const pythonTtyInput = `${pyHasCrypto ? '\x10tty-password\n' : ''}\x0btty-python-history\n\x0etty-python.txt\ninteractive paste input\n\x04`;
+            const ttyCopy = await runPipedCopyWithTty(COPY_SCRIPT, envs.python3, pythonTtyInput);
+            assert.strictEqual(ttyCopy.status, 0, `python3 curl-pipe interactive input failed: ${ttyCopy.stderr} ${ttyCopy.stdout}`);
+            const ttyId = ttyCopy.stdout.match(/"id":\s*"([a-z0-9]{6})"/)?.[1];
+            assert.ok(ttyId, `python3 curl-pipe output missing paste ID: ${ttyCopy.stdout}`);
+            const ttyRaw = store.get(`${core.APP_KEY}:${ttyId}`);
+            assert.ok(ttyRaw, 'python3 curl-pipe paste was not stored');
+            const ttyDecoded = ttyRaw.startsWith('2')
+                ? (await core.decryptHeadPart(ttyRaw, 'tty-password')).text
+                : await core.decodeText(ttyRaw);
+            assert.ok(ttyDecoded.includes('interactive paste input'));
+            assert.ok(ttyDecoded.includes('tty-python.txt'));
+            assert.ok(!ttyRaw.includes('PB_APP_KEY'));
+            const ttyHistory = core.parseHistoryMap(await core.decodeText(store.get(`${core.APP_KEY}:tty-python-history`)));
+            assert.strictEqual(ttyHistory[ttyId]?.name, 'tty-python.txt');
+            pass(`python3: interactive Ctrl+K/Ctrl+N${pyHasCrypto ? '/Ctrl+P' : ''}`);
 
             const c2 = await runScript(COPY_SCRIPT, ['hist-py', 'big.log'], { input: largeLines, env: envs.python3 });
             assert.strictEqual(c2.status, 0, `python3 multi copy failed: ${c2.stderr}`);
@@ -239,6 +328,21 @@ async function runTests() {
             assert.strictEqual(p1.stdout, shortText);
             pass('node: single copy/paste');
 
+            const ttyCopy = await runPipedCopyWithTty(COPY_SCRIPT, envs.node, '\x10tty-password\n\x0btty-node-history\n\x0etty-node.txt\ninteractive paste input\n\x04');
+            assert.strictEqual(ttyCopy.status, 0, `node curl-pipe interactive input failed: ${ttyCopy.stderr} ${ttyCopy.stdout}`);
+            const ttyId = ttyCopy.stdout.match(/"id":\s*"([a-z0-9]{6})"/)?.[1];
+            assert.ok(ttyId, `node curl-pipe output missing paste ID: ${ttyCopy.stdout}`);
+            const ttyRaw = store.get(`${core.APP_KEY}:${ttyId}`);
+            assert.ok(ttyRaw, 'node curl-pipe paste was not stored');
+            assert.ok(ttyRaw.startsWith('2'), 'node Ctrl+P should encrypt the paste');
+            const ttyDecoded = (await core.decryptHeadPart(ttyRaw, 'tty-password')).text;
+            assert.ok(ttyDecoded.includes('interactive paste input'));
+            assert.ok(ttyDecoded.includes('tty-node.txt'));
+            assert.ok(!ttyRaw.includes('PB_APP_KEY'));
+            const ttyHistory = core.parseHistoryMap(await core.decodeText(store.get(`${core.APP_KEY}:tty-node-history`)));
+            assert.strictEqual(ttyHistory[ttyId]?.name, 'tty-node.txt');
+            pass('node: interactive Ctrl+P/Ctrl+K/Ctrl+N');
+
             const c2 = await runScript(COPY_SCRIPT, ['hist-node', 'big-node.log'], { input: largeLines, env: envs.node });
             assert.strictEqual(c2.status, 0, `node multi copy failed: ${c2.stderr}`);
             const j2 = JSON.parse(c2.stdout);
@@ -284,6 +388,20 @@ async function runTests() {
             assert.strictEqual(p1.status, 0, `sh paste failed: ${p1.stderr}`);
             assert.strictEqual(p1.stdout, shortText);
             pass('sh: single copy/paste');
+
+            const ttyCopy = await runPipedCopyWithTty(COPY_SCRIPT, envs.sh, '\x0btty-sh-history\n\x0etty-sh.txt\ninteractive paste input\n\x04');
+            assert.strictEqual(ttyCopy.status, 0, `sh curl-pipe interactive input failed: ${ttyCopy.stderr} ${ttyCopy.stdout}`);
+            const ttyId = ttyCopy.stdout.match(/"id":\s*"([a-z0-9]{6})"/)?.[1];
+            assert.ok(ttyId, `sh curl-pipe output missing paste ID: ${ttyCopy.stdout}`);
+            const ttyRaw = store.get(`${core.APP_KEY}:${ttyId}`);
+            assert.ok(ttyRaw, 'sh curl-pipe paste was not stored');
+            const ttyDecoded = await core.decodeText(ttyRaw);
+            assert.ok(ttyDecoded.includes('interactive paste input'));
+            assert.ok(ttyDecoded.includes('tty-sh.txt'));
+            assert.ok(!ttyRaw.includes('PB_APP_KEY'));
+            assert.match(ttyCopy.stdout, /History key:/);
+            assert.match(ttyCopy.stdout, /Name:/);
+            pass('sh: interactive Ctrl+K/Ctrl+N');
 
             const c2 = await runScript(COPY_SCRIPT, ['', 'big-sh.txt'], { input: shMultiText, env: envs.sh });
             assert.strictEqual(c2.status, 0, `sh multi copy failed: ${c2.stderr}`);

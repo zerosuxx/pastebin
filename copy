@@ -6,6 +6,69 @@ PASTE_NAME="${2:-cli}"
 PASTE_PASSWORD="${3:-}"
 BASE_URL="${PB_BASE_URL:-https://pb.zer0.hu}"
 API_BASE="${PB_API_BASE:-https://keyvalue.immanuel.co/api/KeyVal}"
+COPY_READ_STDIN=1
+case "$-" in
+    *s*) COPY_READ_STDIN=0 ;;
+esac
+COPY_INPUT_FILE=""
+
+read_interactive_input() {
+    COPY_INPUT_FILE=$(mktemp)
+    trap 'if [ -n "$COPY_INPUT_FILE" ]; then rm -f "$COPY_INPUT_FILE"; fi' EXIT
+    _tty_state=$(stty -g < /dev/tty) || return 1
+    stty -echo -icanon min 1 time 0 < /dev/tty
+    printf 'Enter content (Ctrl+D to save). Ctrl+P: password, Ctrl+K: history key, Ctrl+N: name.\n' >&2
+    _done=0
+    while [ "$_done" -eq 0 ]; do
+        _byte=$(dd if=/dev/tty bs=1 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+        case "$_byte" in
+            4) _done=1 ;;
+            16|11|14)
+                stty "$_tty_state" < /dev/tty
+                case "$_byte" in
+                    16) printf '\nPassword: ' >&2; _prompt_var=PASTE_PASSWORD ;;
+                    11) printf '\nHistory key: ' >&2; _prompt_var=HISTORY_KEY ;;
+                    14) printf '\nName: ' >&2; _prompt_var=PASTE_NAME ;;
+                esac
+                if [ "$_prompt_var" = PASTE_PASSWORD ]; then
+                    stty -echo < /dev/tty
+                    IFS= read -r "$_prompt_var" < /dev/tty || true
+                    stty echo < /dev/tty
+                    printf '\n' >&2
+                else
+                    IFS= read -r "$_prompt_var" < /dev/tty || true
+                fi
+                stty -echo -icanon min 1 time 0 < /dev/tty
+                ;;
+            10|13)
+                printf '\n' >> "$COPY_INPUT_FILE"
+                printf '\r\n' >&2
+                ;;
+            127|8)
+                # Backspace removes the last byte from the current input line.
+                _size=$(wc -c < "$COPY_INPUT_FILE" | tr -d ' ')
+                if [ "$_size" -gt 0 ]; then
+                    _last=$(tail -c 1 "$COPY_INPUT_FILE" | od -An -tu1 | tr -d ' \n')
+                    if [ "$_last" = 10 ]; then
+                        printf '\007' >&2
+                    else
+                        dd if="$COPY_INPUT_FILE" of="$COPY_INPUT_FILE.tmp" bs=1 count=$((_size - 1)) 2>/dev/null
+                        mv "$COPY_INPUT_FILE.tmp" "$COPY_INPUT_FILE"
+                        printf '\b \b' >&2
+                    fi
+                fi
+                ;;
+            '') ;;
+            *)
+                _oct=$(printf '%03o' "$_byte")
+                printf "\\$_oct" >> "$COPY_INPUT_FILE"
+                printf "\\$_oct" >&2
+                ;;
+        esac
+    done
+    stty "$_tty_state" < /dev/tty
+    printf '\n' >&2
+}
 
 if ! command -v curl >/dev/null 2>&1; then
     echo "Error: curl is required." >&2
@@ -16,6 +79,13 @@ APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/core.js" 2>/dev/null | sed -n "s/.*c
 if [ -z "$APP_KEY" ]; then
     APP_KEY=$(curl -fsSL "${BASE_URL}/assets/js/script.js" 2>/dev/null | sed -n "s/.*const APP_KEY = '\([^']*\)'.*/\1/p" | head -n 1 || true)
 fi
+
+if [ "$COPY_READ_STDIN" = "0" ] && [ -t 2 ] && [ -r /dev/tty ]; then
+    if ! read_interactive_input; then
+        echo "Error: could not read interactive input from terminal." >&2
+        exit 1
+    fi
+fi
 if [ -z "$APP_KEY" ]; then
     echo "Error: failed to read APP_KEY from ${BASE_URL}/assets/js/core.js" >&2
     exit 1
@@ -24,12 +94,12 @@ fi
 if command -v node >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         TMP_DIR=$(mktemp -d)
-        trap 'rm -rf "$TMP_DIR"' EXIT
+        trap 'rm -rf "$TMP_DIR"; if [ -n "$COPY_INPUT_FILE" ]; then rm -f "$COPY_INPUT_FILE"; fi' EXIT
         if ! curl -fsSL "${BASE_URL}/assets/js/core.js" -o "$TMP_DIR/core.js" 2>/dev/null; then
             echo "Error: failed to fetch ${BASE_URL}/assets/js/core.js" >&2
             exit 1
         fi
-        PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" node -e '
+        PB_CORE_PATH="$TMP_DIR/core.js" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" PB_READ_STDIN="$COPY_READ_STDIN" PB_CONTENT_FILE="$COPY_INPUT_FILE" node -e '
 const fs = require("fs");
 const { webcrypto } = require("node:crypto");
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
@@ -42,7 +112,7 @@ const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
     if (process.stdin.isTTY) {
         process.stderr.write("Enter content (press Ctrl+D to save):\n");
     }
-    let content = fs.readFileSync(0, "utf8");
+    let content = process.env.PB_CONTENT_FILE ? fs.readFileSync(process.env.PB_CONTENT_FILE, "utf8") : (process.env.PB_READ_STDIN === "1" ? fs.readFileSync(0, "utf8") : "");
     if (!content && process.stderr.isTTY) {
         let ttyFd;
         try {
@@ -169,12 +239,18 @@ const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
     }
 
     TMP_DIR=$(mktemp -d)
-    trap 'rm -rf "$TMP_DIR"' EXIT
+    trap 'rm -rf "$TMP_DIR"; if [ -n "$COPY_INPUT_FILE" ]; then rm -f "$COPY_INPUT_FILE"; fi' EXIT
 
-    if [ -t 0 ]; then
+    if [ -z "$COPY_INPUT_FILE" ] && [ "$COPY_READ_STDIN" = "1" ] && [ -t 0 ]; then
         echo "Enter content (press Ctrl+D to save):" >&2
     fi
-    cat > "$TMP_DIR/input"
+    if [ -n "$COPY_INPUT_FILE" ]; then
+        cp "$COPY_INPUT_FILE" "$TMP_DIR/input"
+    elif [ "$COPY_READ_STDIN" = "1" ]; then
+        cat > "$TMP_DIR/input"
+    else
+        : > "$TMP_DIR/input"
+    fi
 
     if [ ! -s "$TMP_DIR/input" ] && [ -t 2 ] && [ -r /dev/tty ]; then
         echo "Enter content (press Ctrl+D to save):" >&2
@@ -269,7 +345,7 @@ const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
     exit 0
 fi
 
-PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" python3 -c '
+PB_APP_KEY="$APP_KEY" PB_API_BASE="$API_BASE" PB_BASE_URL="$BASE_URL" PB_HISTORY_KEY="$HISTORY_KEY" PB_NAME="$PASTE_NAME" PB_PASSWORD="$PASTE_PASSWORD" PB_READ_STDIN="$COPY_READ_STDIN" PB_CONTENT_FILE="$COPY_INPUT_FILE" python3 -c '
 import base64
 import json
 import os
@@ -554,9 +630,10 @@ def update_history(history_key: str, root_id: str, name: str, ts: str):
 
 
 def main():
-    if sys.stdin.isatty():
+    if os.environ.get("PB_READ_STDIN") == "1" and sys.stdin.isatty():
         print("Enter content (press Ctrl+D to save):", file=sys.stderr)
-    content = sys.stdin.read()
+    content_file = os.environ.get("PB_CONTENT_FILE", "")
+    content = open(content_file, encoding="utf-8").read() if content_file else (sys.stdin.read() if os.environ.get("PB_READ_STDIN") == "1" else "")
     if not content and sys.stderr.isatty():
         try:
             with open("/dev/tty", "r", encoding="utf-8") as tty:

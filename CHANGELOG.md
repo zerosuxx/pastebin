@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.17] - 2026-12-31
+
+### Added
+- Added interactive Ctrl+P, Ctrl+K, and Ctrl+N prompts to the `copy` command for password, history key, and paste name.
+
+### Tests
+- Added PTY integration coverage for the interactive shortcuts across Node, Python, and pure shell fallbacks.
+
+## [0.20.16] - 2026-12-31
+
+### Fixed
+- Prevented stdin-fed `copy` scripts from treating the remaining script source as paste content.
+
+### Tests
+- Added PTY integration coverage for interactive `curl | sh` input on Node, Python, and pure shell fallbacks.
+
 ## [0.20.15] - 2026-12-31
 
 ### Fixed
