@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.2] - 2026-12-31
+
+### Changed
+- Stacked the result link bar on its own full-width row above the encrypt/history/save controls in the editor footer.
+
 ## [0.22.1] - 2026-12-31
 
 ### Fixed
