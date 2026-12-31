@@ -71,7 +71,7 @@ function createRestrictedBin(excludeNames) {
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-test-bin-'));
     const needed = [
         'sh', 'curl', 'python3', 'node', 'base64', 'tr', 'sed', 'head', 'cat',
-        'cp', 'rm', 'mktemp', 'wc', 'dd', 'cut', 'date', 'grep', 'sleep', 'env',
+        'cp', 'rm', 'mktemp', 'wc', 'dd', 'cut', 'date', 'grep', 'sleep', 'env', 'printf',
     ];
     for (const name of needed) {
         if (excludeNames.includes(name)) continue;
