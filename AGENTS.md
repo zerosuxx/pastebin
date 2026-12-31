@@ -33,4 +33,4 @@ Common types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `chore`.
 
 - Follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 - Always update [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog format) and the footer version link in `index.html` when shipping user-facing changes or fixes.
-- Tag releases with matching annotated Git tags (e.g., `v0.1.0`).
+- Create a matching annotated Git tag for every release and push each tag to `origin` (e.g., `git tag -a v0.1.0 -m "Release v0.1.0" <commit>` followed by `git push origin v0.1.0`).
