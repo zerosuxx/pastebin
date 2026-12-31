@@ -42,7 +42,22 @@ const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
     if (process.stdin.isTTY) {
         process.stderr.write("Enter content (press Ctrl+D to save):\n");
     }
-    const content = fs.readFileSync(0, "utf8");
+    let content = fs.readFileSync(0, "utf8");
+    if (!content && process.stderr.isTTY) {
+        let ttyFd;
+        try {
+            ttyFd = fs.openSync("/dev/tty", "r");
+            process.stderr.write("Enter content (press Ctrl+D to save):\n");
+            const chunks = [];
+            const buffer = Buffer.alloc(8192);
+            let count;
+            while ((count = fs.readSync(ttyFd, buffer, 0, buffer.length, null)) > 0) {
+                chunks.push(Buffer.from(buffer.subarray(0, count)));
+            }
+            content = Buffer.concat(chunks).toString("utf8");
+        } catch {}
+        finally { if (ttyFd !== undefined) fs.closeSync(ttyFd); }
+    }
     if (!content.trim()) {
         console.error("Error: input is empty.");
         process.exit(1);
@@ -160,6 +175,11 @@ const PASTE_PASSWORD = process.env.PB_PASSWORD || "";
         echo "Enter content (press Ctrl+D to save):" >&2
     fi
     cat > "$TMP_DIR/input"
+
+    if [ ! -s "$TMP_DIR/input" ] && [ -t 2 ] && [ -r /dev/tty ]; then
+        echo "Enter content (press Ctrl+D to save):" >&2
+        cat /dev/tty > "$TMP_DIR/input"
+    fi
 
     if [ ! -s "$TMP_DIR/input" ] || ! grep -q '[^[:space:]]' "$TMP_DIR/input"; then
         echo "Error: input is empty." >&2
@@ -537,6 +557,13 @@ def main():
     if sys.stdin.isatty():
         print("Enter content (press Ctrl+D to save):", file=sys.stderr)
     content = sys.stdin.read()
+    if not content and sys.stderr.isatty():
+        try:
+            with open("/dev/tty", "r", encoding="utf-8") as tty:
+                print("Enter content (press Ctrl+D to save):", file=sys.stderr)
+                content = tty.read()
+        except OSError:
+            pass
     if not content.strip():
         print("Error: input is empty.", file=sys.stderr)
         sys.exit(1)

@@ -23,6 +23,9 @@ Outputs pretty-printed JSON (`id`, `url`, plus `parts` for multi-part pastes) an
 # Without history key
 echo "hello world" | sh -c "$(curl -fsSL https://pb.zer0.hu/copy)"
 
+# Prompt for content in an interactive terminal
+curl -fsSL https://pb.zer0.hu/copy | sh
+
 # With history key and optional paste name
 sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- my-history-key notes.txt < notes.txt
 

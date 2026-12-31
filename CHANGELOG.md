@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.15] - 2026-12-31
+
+### Fixed
+- Prompt for paste content from the controlling terminal when `copy` is launched as `curl ... | sh` with no piped content.
+
 ## [0.20.14] - 2026-12-31
 
 ### Added
