@@ -588,6 +588,11 @@ function buildPasteUrl(id) {
     return `${window.location.origin}/${id}`;
 }
 
+function getCurrentPathId() {
+    const fromPath = window.location.pathname.replace(/^\/+|\/+$/g, '');
+    return fromPath && fromPath !== 'index.html' ? fromPath : '';
+}
+
 function getPasteIdFromUrl() {
     try {
         const redirectedId = sessionStorage.getItem(REDIRECT_ID_KEY);
@@ -599,12 +604,23 @@ function getPasteIdFromUrl() {
         // Ignore sessionStorage errors
     }
 
-    const fromPath = window.location.pathname.replace(/^\/+|\/+$/g, '');
-    if (fromPath && fromPath !== 'index.html') {
-        return fromPath;
-    }
+    return getCurrentPathId();
+}
 
-    return '';
+function updateCliCommands() {
+    const id = activeResultId || getCurrentPathId();
+    const idArg = id || '<id>';
+    const historyKey = elements.historyKeyInput.value.trim() || 'my-history-key';
+
+    if (elements.cliCopyHistoryCommand) {
+        elements.cliCopyHistoryCommand.textContent = `sh -c "$(curl -fsSL https://pb.zer0.hu/copy)" -- ${historyKey} notes.txt < notes.txt`;
+    }
+    if (elements.cliPasteCommand) {
+        elements.cliPasteCommand.textContent = `curl -fsSL https://pb.zer0.hu/paste | sh -s -- ${idArg}`;
+    }
+    if (elements.cliPastePasswordCommand) {
+        elements.cliPastePasswordCommand.textContent = `curl -fsSL https://pb.zer0.hu/paste | sh -s -- ${idArg} <password>`;
+    }
 }
 
 function setUrlForPaste(id) {
@@ -612,6 +628,7 @@ function setUrlForPaste(id) {
     if (window.location.pathname !== nextPath || window.location.search) {
         window.history.replaceState(null, '', nextPath);
     }
+    updateCliCommands();
 }
 
 function showResultBar(id) {
@@ -620,11 +637,13 @@ function showResultBar(id) {
     elements.resultLink.href = url;
     elements.resultLink.textContent = url;
     elements.resultBar.hidden = false;
+    updateCliCommands();
 }
 
 function hideResultBar() {
     activeResultId = '';
     elements.resultBar.hidden = true;
+    updateCliCommands();
 }
 
 async function copyToClipboard(text, successMsg) {
@@ -1132,6 +1151,7 @@ async function saveHistoryMap(historyKey, historyMap) {
 async function loadHistory(historyKey, silent = false) {
     const key = historyKey.trim();
     persistHistoryKey(key);
+    updateCliCommands();
     if (!key) {
         remoteHistory = {};
         renderHistory('');
@@ -1687,6 +1707,7 @@ elements.resplitBtn.addEventListener('click', () => {
 elements.loadHistoryBtn.addEventListener('click', () => loadHistory(elements.historyKeyInput.value));
 elements.historyKeyInput.addEventListener('input', () => {
     persistHistoryKey(elements.historyKeyInput.value.trim());
+    updateCliCommands();
 });
 elements.historyKeyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -1856,5 +1877,7 @@ window.addEventListener('load', updateAllHighlights);
     if (pasteId) {
         setUrlForPaste(pasteId);
         await loadPaste(pasteId);
+    } else {
+        updateCliCommands();
     }
 })();
